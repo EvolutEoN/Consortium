@@ -164,6 +164,10 @@ export class PlayerCombatController {
     this.invulnerable = active;
   }
 
+  recoverHealthTo(historicalHealth: number) {
+    return this.restoreHealth(Math.max(0, historicalHealth - this.currentHealth));
+  }
+
   connectEnemyTargets(targets: CombatEnemyTargets) {
     this.enemyTargets = targets;
   }
@@ -260,7 +264,7 @@ export class PlayerCombatController {
   }
 
   applyDamage(amount: number, source: EnemyDamageSource, now = performance.now()) {
-    if (!this.ready || this.dead || this.levelComplete || this.invulnerable || amount <= 0) return false;
+    if (!this.ready || this.dead || this.levelComplete || this.invulnerable || this.abilities.isTimeShifting || amount <= 0) return false;
     this.currentHealth = Math.max(0, this.currentHealth - amount);
     this.ui.setHealth(this.currentHealth);
     this.player.playHitVisual(now);

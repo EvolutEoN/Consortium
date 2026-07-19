@@ -131,6 +131,8 @@ export class EnemyController {
   private disposed = false;
   private movingThisFrame = false;
   private reservationToken: string | null = null;
+  private fogVisible = false;
+  private executionTargetable = false;
 
   constructor(
     private readonly scene: Scene,
@@ -280,9 +282,18 @@ export class EnemyController {
   }
 
   setExecutionTargetable(active: boolean) {
-    const enabled = active && this.alive && !this.dying;
+    this.executionTargetable = active;
+    const enabled = active && this.fogVisible && this.alive && !this.dying;
     this.executionRing.setEnabled(enabled);
     this.collisionBody.isPickable = enabled;
+  }
+
+  setFogVisible(visible: boolean) {
+    if (this.fogVisible === visible) return;
+    this.fogVisible = visible;
+    this.visual.setEnabled(visible && (this.alive || this.dying));
+    this.healthBarRoot.setEnabled(visible && this.alive && !this.dying);
+    this.executionRing.setEnabled(visible && this.executionTargetable && this.alive && !this.dying);
   }
 
   detectsPlayer(playerPosition: Vector3) {
@@ -352,7 +363,7 @@ export class EnemyController {
     this.reservationToken = null;
     this.setExecutionTargetable(false);
     this.visual.resetPose();
-    this.visual.setEnabled(true);
+    this.visual.setEnabled(this.fogVisible);
     this.restoreMaterialState();
     this.updateHealthPips();
   }
@@ -375,7 +386,7 @@ export class EnemyController {
     this.movingThisFrame = false;
     this.setExecutionTargetable(false);
     this.visual.resetPose();
-    this.visual.setEnabled(true);
+    this.visual.setEnabled(this.fogVisible);
     this.restoreMaterialState();
     this.updateHealthPips();
     return true;
@@ -555,7 +566,7 @@ export class EnemyController {
     for (let index = 0; index < this.healthPips.length; index += 1) {
       this.healthPips[index].material = index < filled ? this.filledPipMaterial : this.emptyPipMaterial;
     }
-    this.healthBarRoot.setEnabled(this.alive && !this.dying);
+    this.healthBarRoot.setEnabled(this.fogVisible && this.alive && !this.dying);
   }
 
   private createMaterial(

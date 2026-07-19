@@ -17,6 +17,7 @@ import {
 import type { EnemyType } from "./EnemyConfig";
 import type { RealmName, TreeSite } from "./ForestMap";
 import type { EnemySpawnZone } from "./Level1Loader";
+import type { FogOfWarController } from "./FogOfWarController";
 import type { RealmManager } from "./RealmManager";
 import {
   EnemyController,
@@ -134,6 +135,7 @@ export class EnemyEncounterManager {
     private readonly difficulty: DifficultySettings,
     private readonly player: PlayerDamageTarget,
     private readonly getPlayerPosition: () => Vector3,
+    private readonly fogOfWar: FogOfWarController,
   ) {
     try {
       // Guardian positions are tree-constrained, so reserve them before filling
@@ -270,6 +272,7 @@ export class EnemyEncounterManager {
       // until their short dissolve finishes avoids a per-frame scene scan and
       // keeps guardian completion independent from visual cleanup timing.
       for (const enemy of encounter.enemies) {
+        enemy.setFogVisible(this.fogOfWar.isWorldPositionVisible(enemy.position, activeRealm));
         const result = enemy.update(deltaSeconds, now, groupEngaged, playerPosition, this.player);
         if (result.projectile) this.spawnProjectile(result.projectile, now);
       }

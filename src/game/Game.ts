@@ -153,6 +153,10 @@ export class Game {
       this.ui,
       this.difficulty,
     );
+    this.abilities.setTimeShiftHealthSource(
+      () => this.combat.health,
+      (historicalHealth) => this.combat.recoverHealthTo(historicalHealth),
+    );
     progress.beginPending("gameplay", "Placing combat encounters on authored surfaces...", .62);
     this.enemies = new EnemyEncounterManager(
       this.scene,
@@ -160,6 +164,7 @@ export class Game {
       this.difficulty,
       this.combat,
       () => this.player.position,
+      this.fogOfWar,
     );
     this.combat.connectEnemyTargets(this.enemies);
     this.abilities.setEnemyBodyBlocker((position, ignoredEnemyId) => this.enemies.isEnemyBodyBlocking(position, ignoredEnemyId));
@@ -364,6 +369,7 @@ export class Game {
       if (!this.abilities.isTimeShifting && !this.chainExecution.isActive) this.player.update(delta, this.realms);
       if (this.player.takeFallEvent()) this.combat.applyPitDeath(now);
       this.abilities.update(now);
+      this.fogOfWar.update(now, this.realms.realm, this.player.position);
       this.combat.update(now);
       if (this.lastEnemyRealm !== this.realms.realm) {
         const enteredRealm = this.realms.realm;
@@ -375,7 +381,6 @@ export class Game {
       }
       if (!this.realms.isCollapsing && this.collapseCompletesAt <= 0) this.enemies.update(delta, now);
       this.player.updateAbilityVisuals(now);
-      this.fogOfWar.update(now, this.realms.realm, this.player.position);
       this.cameraController.update(delta, this.player.position);
       this.treePuzzle.update(this.realms.realm, this.player.position, this.cameraController.yaw);
       this.minimap.update(now, this.realms.realm, this.player.position, this.player.mesh.rotation.y);

@@ -37,6 +37,7 @@ type HistorySample = {
   timestamp: number;
   position: Vector3;
   yaw: number;
+  health: number;
   realm: RealmName;
   segment: number;
 };
@@ -52,6 +53,8 @@ export class AbilityController {
   private timeShiftCooldownEndsAt = 0;
   private readonly routes: AbilityRouteResolver;
   private enemyBodyBlocked: (position: Vector3, ignoredEnemyId?: string) => boolean = () => false;
+  private readPlayerHealth: (() => number) | null = null;
+  private recoverHistoricalHealth: ((health: number) => void) | null = null;
   private blinkStartedAt = 0;
   private blinkCandidate: BlinkCandidate = { point: null, reason: "INVALID TARGET" };
   private pointerInsideCanvas = false;
@@ -142,6 +145,11 @@ export class AbilityController {
     this.enemyBodyBlocked = blocker;
   }
 
+  setTimeShiftHealthSource(readHealth: () => number, recoverToHistoricalHealth: (health: number) => void) {
+    this.readPlayerHealth = readHealth;
+    this.recoverHistoricalHealth = recoverToHistoricalHealth;
+  }
+
   setReady(ready: boolean, now = performance.now()) {
     this.ready = ready;
     if (ready) this.reseedHistory(now);
@@ -178,6 +186,10 @@ export class AbilityController {
     }
     if (!["W", "E"].includes(key)) return false;
     event.preventDefault();
+    if (key === "E" && this.state === "TimeShifting") {
+      if (!event.repeat) this.finishTimeShift(now, true);
+      return true;
+    }
     if (event.repeat || !this.ready || !this.player.canAcceptInput) return true;
     if (key === "W") {
       if (this.state === "TimeShifting") return true;
@@ -200,7 +212,7 @@ export class AbilityController {
       this.commitBlink(now);
       return true;
     }
-    if (this.state === "BlinkTargeting" || this.state === "TimeShifting") return true;
+    if (this.state === "BlinkTargeting") return true;
     const remaining = this.cooldownRemaining(this.timeShiftCooldownEndsAt, now);
     if (remaining > 0) {
       this.ui.showMessage(`TIME SHIFT RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 850);
@@ -218,7 +230,6 @@ export class AbilityController {
   handleKeyUp(event: KeyboardEvent, now = performance.now()) {
     if (event.key.toUpperCase() !== "E" || this.state !== "TimeShifting") return false;
     event.preventDefault();
-    this.finishTimeShift(now);
     return true;
   }
 
@@ -466,10 +477,21 @@ export class AbilityController {
     );
     this.selectedHistoryTimestamp = this.timeShiftAnchorTimestamp - this.selectedRewindSeconds * 1000;
     this.applyHistoricalPoseAt(this.selectedHistoryTimestamp);
+    if (this.selectedRewindSeconds >= Math.min(TIME_SHIFT_MAX_SECONDS, availableSeconds) - .001) {
+      this.finishTimeShift(now);
+    }
   }
 
-  private finishTimeShift(now: number) {
+  private finishTimeShift(now: number, jumpToMaximum = false) {
     if (this.state !== "TimeShifting") return;
+    if (jumpToMaximum) {
+      const oldest = this.history[0];
+      const availableSeconds = oldest
+        ? Math.max(0, (this.timeShiftAnchorTimestamp - oldest.timestamp) / 1000)
+        : 0;
+      this.selectedRewindSeconds = Math.min(TIME_SHIFT_MAX_SECONDS, availableSeconds);
+      this.selectedHistoryTimestamp = this.timeShiftAnchorTimestamp - this.selectedRewindSeconds * 1000;
+    }
     const meaningful = this.selectedRewindSeconds >= TIME_SHIFT_MIN_HOLD_SECONDS;
     this.state = "Idle";
     this.player.setTimeShiftVisual(false);
@@ -486,6 +508,7 @@ export class AbilityController {
       if (landing) {
         this.selectedHistoryTimestamp = safe.timestamp;
         this.player.applyHistoricalPose(landing.playerPosition, safe.yaw);
+        this.recoverHistoricalHealth?.(safe.health);
       } else {
         this.player.applyHistoricalPose(this.timeShiftOriginPosition, this.timeShiftOriginYaw);
         this.selectedHistoryTimestamp = this.timeShiftAnchorTimestamp;
@@ -553,6 +576,7 @@ export class AbilityController {
       timestamp: now,
       position: this.player.position.clone(),
       yaw: this.player.yaw,
+      health: this.readPlayerHealth?.() ?? 0,
       realm: this.realms.realm,
       segment: this.historySegment,
     });
