@@ -42,6 +42,7 @@ export class UIManager {
   private stabilizedTimer = 0;
   private shiftTimer = 0;
   private blinkFxTimer = 0;
+  private timeShiftFxTimer = 0;
   private damageFxTimer = 0;
   private collapseTimer = 0;
   private readonly abilityFlashTimers = new Map<string, number>();
@@ -77,7 +78,7 @@ export class UIManager {
         ${abilityMarkup("2", "Cleanse Charge", "✧", "Empower crystal cleansing for a short duration.", false, true)}
         ${abilityMarkup("Q", "Arc Slash", "✦", "Launch a wide glowing-blue travelling slash. Each kill restores 2 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
-        ${abilityMarkup("E", "Time Shift", "↶", "Press E to rewind up to five seconds. Press E again to jump directly to the full rewind and recover lost health.")}
+        ${abilityMarkup("E", "Time Shift", "↶", "Press E to instantly rewind up to five seconds. Lost health from that moment recovers gradually.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
       </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
     this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
@@ -300,7 +301,18 @@ export class UIManager {
     }, 460);
   }
   setTimeShiftEffect(active: boolean) {
+    if (!active) window.clearTimeout(this.timeShiftFxTimer);
     this.timeShiftFx.classList.toggle("active", active);
+  }
+  playTimeShiftEffect(durationMs = 560) {
+    window.clearTimeout(this.timeShiftFxTimer);
+    this.timeShiftFx.classList.remove("active");
+    void this.timeShiftFx.offsetWidth;
+    this.timeShiftFx.classList.add("active");
+    this.timeShiftFxTimer = window.setTimeout(() => {
+      this.timeShiftFx.classList.remove("active");
+      this.timeShiftFxTimer = 0;
+    }, durationMs);
   }
   setTornTimer(remainingMs: number | null) {
     const visible = remainingMs !== null;
@@ -375,6 +387,7 @@ export class UIManager {
     window.clearTimeout(this.stabilizedTimer);
     window.clearTimeout(this.shiftTimer);
     window.clearTimeout(this.blinkFxTimer);
+    window.clearTimeout(this.timeShiftFxTimer);
     window.clearTimeout(this.damageFxTimer);
     window.clearTimeout(this.collapseTimer);
     for (const timer of this.abilityFlashTimers.values()) window.clearTimeout(timer);
@@ -386,6 +399,7 @@ export class UIManager {
     this.stabilizedTimer = 0;
     this.shiftTimer = 0;
     this.blinkFxTimer = 0;
+    this.timeShiftFxTimer = 0;
     this.damageFxTimer = 0;
     this.collapseTimer = 0;
   }

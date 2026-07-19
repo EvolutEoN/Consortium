@@ -224,6 +224,7 @@ export class AbilityController {
       return true;
     }
     this.beginTimeShift(now);
+    this.finishTimeShift(now, true);
     return true;
   }
 
@@ -301,7 +302,7 @@ export class AbilityController {
 
   toggleTimeShiftForValidation(now = performance.now()) {
     if (this.state === "TimeShifting") {
-      this.finishTimeShift(now);
+      this.finishTimeShift(now, true);
       return true;
     }
     if (!this.ready || this.state !== "Idle" || !this.player.canAcceptInput
@@ -309,6 +310,7 @@ export class AbilityController {
       || this.cooldownRemaining(this.timeShiftCooldownEndsAt, now) > 0
       || !this.hasUsableHistory()) return false;
     this.beginTimeShift(now);
+    this.finishTimeShift(now, true);
     return true;
   }
 
@@ -502,6 +504,7 @@ export class AbilityController {
       this.updateHud(now);
       return;
     }
+    this.ui.playTimeShiftEffect();
     const safe = this.findSafeHistoricalSample(this.selectedHistoryTimestamp);
     if (safe) {
       const landing = this.realms.resolveAbilityLanding(safe.position);

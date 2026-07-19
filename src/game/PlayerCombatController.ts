@@ -19,7 +19,6 @@ import {
   ARC_SLASH_TRAVEL_DISTANCE,
   ARC_SLASH_TRAVEL_DURATION_MS,
   ARC_SLASH_TRAVEL_SPEED,
-  ARC_SLASH_VISUAL_MS,
   BASIC_ATTACK_ARC_DEGREES,
   BASIC_ATTACK_DAMAGE,
   BASIC_ATTACK_RANGE,
@@ -113,6 +112,7 @@ type TravellingArcSlash = {
 const ARC_SLASH_TRAVEL_HALF_WIDTH = ARC_SLASH_RANGE * .6;
 const ARC_SLASH_START_OFFSET = .9;
 const ARC_SLASH_SURFACE_HEIGHT = .28;
+const TIME_SHIFT_HEALTH_RECOVERY_MS = 1_200;
 
 export class PlayerCombatController {
   private enemyTargets: CombatEnemyTargets | null = null;
@@ -135,6 +135,10 @@ export class PlayerCombatController {
   private invulnerable = false;
   private killRegenEndsAt = 0;
   private lastRegenUpdatedAt = 0;
+  private timeShiftRecoveryRemaining = 0;
+  private timeShiftRecoveryRatePerMs = 0;
+  private timeShiftRecoveryEndsAt = 0;
+  private lastTimeShiftRecoveryAt = 0;
   private disposed = false;
 
   constructor(
@@ -167,8 +171,15 @@ export class PlayerCombatController {
     this.invulnerable = active;
   }
 
-  recoverHealthTo(historicalHealth: number) {
-    return this.restoreHealth(Math.max(0, historicalHealth - this.currentHealth));
+  recoverHealthTo(historicalHealth: number, now = performance.now()) {
+    this.updateTimeShiftHealthRecovery(now);
+    const recovery = Math.max(0, Math.min(this.maximumHealth, historicalHealth) - this.currentHealth);
+    if (!this.ready || this.dead || this.levelComplete || recovery <= 0) return 0;
+    this.timeShiftRecoveryRemaining = recovery;
+    this.timeShiftRecoveryRatePerMs = recovery / TIME_SHIFT_HEALTH_RECOVERY_MS;
+    this.timeShiftRecoveryEndsAt = now + TIME_SHIFT_HEALTH_RECOVERY_MS;
+    this.lastTimeShiftRecoveryAt = now;
+    return recovery;
   }
 
   connectEnemyTargets(targets: CombatEnemyTargets) {
@@ -183,6 +194,7 @@ export class PlayerCombatController {
 
   update(now: number) {
     this.updateHealthRegeneration(now);
+    this.updateTimeShiftHealthRecovery(now);
     if (this.attackState !== "IDLE" && now >= this.attackStateEndsAt) this.attackState = "IDLE";
     for (let index = this.slashEffects.length - 1; index >= 0; index -= 1) {
       const effect = this.slashEffects[index];
@@ -260,7 +272,6 @@ export class PlayerCombatController {
     this.attackState = "ARC_SLASH";
     this.totalArcSlashes += 1;
     this.player.playAttackAnimation("arc", now);
-    this.spawnSlashEffect(ARC_SLASH_RANGE, ARC_SLASH_ARC_DEGREES, ARC_SLASH_VISUAL_MS, true, now);
     this.ui.flashAbility("Q");
     const travelDirection = new Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw)).normalize();
     this.spawnTravellingArcSlash(travelDirection, now);
@@ -289,6 +300,7 @@ export class PlayerCombatController {
   }
 
   healToFull() {
+    this.clearTimeShiftHealthRecovery();
     this.currentHealth = this.maximumHealth;
     this.ui.setHealth(this.currentHealth);
   }
@@ -329,6 +341,7 @@ export class PlayerCombatController {
     this.levelComplete = true;
     this.invulnerable = false;
     this.ready = false;
+    this.clearTimeShiftHealthRecovery();
     this.cancelActiveAttacks();
     this.clearTravellingArcSlashes();
     this.updateHud(now);
@@ -347,6 +360,7 @@ export class PlayerCombatController {
     if (this.disposed) return;
     this.disposed = true;
     this.cancelActiveAttacks();
+    this.clearTimeShiftHealthRecovery();
     this.clearTravellingArcSlashes();
     for (const effect of this.slashEffects) {
       effect.mesh.dispose(false, false);
@@ -376,6 +390,36 @@ export class PlayerCombatController {
     this.restoreHealth(restored);
   }
 
+  private updateTimeShiftHealthRecovery(now: number) {
+    if (this.timeShiftRecoveryRemaining <= 0) return;
+    if (!this.ready || this.dead || this.levelComplete) {
+      this.clearTimeShiftHealthRecovery();
+      return;
+    }
+    const recoveryAt = Math.min(now, this.timeShiftRecoveryEndsAt);
+    const elapsed = Math.max(0, recoveryAt - this.lastTimeShiftRecoveryAt);
+    this.lastTimeShiftRecoveryAt = recoveryAt;
+    const recovery = Math.min(
+      this.timeShiftRecoveryRemaining,
+      elapsed * this.timeShiftRecoveryRatePerMs,
+    );
+    if (recovery > 0) {
+      this.restoreHealth(recovery);
+      this.timeShiftRecoveryRemaining = Math.max(0, this.timeShiftRecoveryRemaining - recovery);
+    }
+    if (now >= this.timeShiftRecoveryEndsAt || this.timeShiftRecoveryRemaining <= .001) {
+      if (this.timeShiftRecoveryRemaining > 0) this.restoreHealth(this.timeShiftRecoveryRemaining);
+      this.clearTimeShiftHealthRecovery();
+    }
+  }
+
+  private clearTimeShiftHealthRecovery() {
+    this.timeShiftRecoveryRemaining = 0;
+    this.timeShiftRecoveryRatePerMs = 0;
+    this.timeShiftRecoveryEndsAt = 0;
+    this.lastTimeShiftRecoveryAt = 0;
+  }
+
   private canAttack(now: number) {
     return this.ready
       && !this.levelComplete
@@ -392,6 +436,7 @@ export class PlayerCombatController {
   private beginDeath(source: PlayerDeathSource, now: number) {
     if (this.dead) return;
     this.dead = true;
+    this.clearTimeShiftHealthRecovery();
     this.playerDeaths += 1;
     this.cancelActiveAttacks();
     this.clearTravellingArcSlashes();
@@ -569,8 +614,8 @@ export class PlayerCombatController {
     mesh.metadata = { combatVfx: true, travellingArcSlash: true, cameraOccluder: false };
 
     const material = new StandardMaterial("travelling-arc-slash-material", this.scene);
-    material.diffuseColor = new Color3(.08, .48, 1);
-    material.emissiveColor = new Color3(.1, .88, 1);
+    material.diffuseColor = new Color3(.015, .08, .42);
+    material.emissiveColor = new Color3(.025, .18, .9);
     material.specularColor = Color3.Black();
     material.disableLighting = true;
     material.disableDepthWrite = true;
