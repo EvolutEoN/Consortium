@@ -272,7 +272,7 @@ export class EnemyEncounterManager {
       // until their short dissolve finishes avoids a per-frame scene scan and
       // keeps guardian completion independent from visual cleanup timing.
       for (const enemy of encounter.enemies) {
-        enemy.setFogVisible(this.fogOfWar.isWorldPositionVisible(enemy.position, activeRealm));
+        enemy.setFogVisible(this.fogOfWar.isWorldPositionExplored(enemy.position, activeRealm));
         const result = enemy.update(deltaSeconds, now, groupEngaged, playerPosition, this.player);
         if (result.projectile) this.spawnProjectile(result.projectile, now);
       }

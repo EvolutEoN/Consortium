@@ -267,6 +267,7 @@ export class PlayerCombatController {
     if (!this.ready || this.dead || this.levelComplete || this.invulnerable || this.abilities.isTimeShifting || amount <= 0) return false;
     this.currentHealth = Math.max(0, this.currentHealth - amount);
     this.ui.setHealth(this.currentHealth);
+    this.ui.playDamageEffect();
     this.player.playHitVisual(now);
     this.ui.showMessage(`PLAYER HIT — ${Math.ceil(amount)} DAMAGE`, 750, 1);
     if (this.currentHealth <= 0) this.beginDeath(source, now);
@@ -277,6 +278,7 @@ export class PlayerCombatController {
     if (!this.ready || this.dead || this.levelComplete) return false;
     this.currentHealth = 0;
     this.ui.setHealth(0);
+    this.ui.playDamageEffect();
     this.beginDeath("PIT", now);
     return true;
   }

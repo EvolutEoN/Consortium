@@ -17,6 +17,7 @@ export class UIManager {
   private readonly health: HTMLElement;
   private readonly healthFill: HTMLElement;
   private readonly healthVignette: HTMLElement;
+  private readonly gameCanvas: HTMLElement | null;
   private readonly shift: HTMLElement;
   private readonly blinkFx: HTMLElement;
   private readonly timeShiftFx: HTMLElement;
@@ -39,6 +40,7 @@ export class UIManager {
   private stabilizedTimer = 0;
   private shiftTimer = 0;
   private blinkFxTimer = 0;
+  private damageFxTimer = 0;
   private collapseTimer = 0;
   private readonly abilityFlashTimers = new Map<string, number>();
   private readonly abilitySlots = new Map<string, HTMLElement>();
@@ -76,6 +78,7 @@ export class UIManager {
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
       </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
     this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.gameCanvas = document.getElementById("game-canvas");
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
@@ -174,6 +177,19 @@ export class UIManager {
     this.healthFill.style.background = `linear-gradient(90deg, hsl(${hue} 76% 39%), hsl(${Math.min(120, hue + 12)} 82% 57%))`;
     this.healthFill.style.boxShadow = `0 0 14px hsl(${hue} 88% 52% / .66)`;
     this.healthVignette.style.setProperty("--health-danger-opacity", danger.toFixed(3));
+  }
+  playDamageEffect() {
+    window.clearTimeout(this.damageFxTimer);
+    this.healthVignette.classList.remove("damage-hit");
+    this.gameCanvas?.classList.remove("damage-shake");
+    void this.healthVignette.offsetWidth;
+    this.healthVignette.classList.add("damage-hit");
+    this.gameCanvas?.classList.add("damage-shake");
+    this.damageFxTimer = window.setTimeout(() => {
+      this.healthVignette.classList.remove("damage-hit");
+      this.gameCanvas?.classList.remove("damage-shake");
+      this.damageFxTimer = 0;
+    }, 340);
   }
   toggleDebug() { this.debug.classList.toggle("hidden"); }
   setDebug(text: string) { this.debug.textContent = text; }
@@ -350,6 +366,7 @@ export class UIManager {
     window.clearTimeout(this.stabilizedTimer);
     window.clearTimeout(this.shiftTimer);
     window.clearTimeout(this.blinkFxTimer);
+    window.clearTimeout(this.damageFxTimer);
     window.clearTimeout(this.collapseTimer);
     for (const timer of this.abilityFlashTimers.values()) window.clearTimeout(timer);
     this.abilityFlashTimers.clear();
@@ -360,6 +377,7 @@ export class UIManager {
     this.stabilizedTimer = 0;
     this.shiftTimer = 0;
     this.blinkFxTimer = 0;
+    this.damageFxTimer = 0;
     this.collapseTimer = 0;
   }
   private hideTransientEffects() {
@@ -367,6 +385,8 @@ export class UIManager {
     this.stabilized.classList.add("hidden");
     this.shift.classList.remove("active");
     this.blinkFx.classList.remove("active");
+    this.healthVignette.classList.remove("damage-hit");
+    this.gameCanvas?.classList.remove("damage-shake");
     this.timeShiftFx.classList.remove("active");
     this.collapse.classList.remove("active");
     this.collapse.classList.add("hidden");

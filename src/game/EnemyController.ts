@@ -131,7 +131,9 @@ export class EnemyController {
   private disposed = false;
   private movingThisFrame = false;
   private reservationToken: string | null = null;
-  private fogVisible = false;
+  // Visuals are created enabled, so this cache must start enabled as well.
+  // The first fog update can then reliably transition unexplored enemies off.
+  private fogVisible = true;
   private executionTargetable = false;
 
   constructor(
