@@ -1,5 +1,5 @@
 import { Color3, HemisphericLight, Ray, Vector3 } from "@babylonjs/core";
-import type { Scene, TransformNode } from "@babylonjs/core";
+import type { AbstractMesh, Scene, TransformNode } from "@babylonjs/core";
 import type { MapPoint, RealmName, TreeSite } from "./ForestMap";
 import type {
   AncientTreeVisual,
@@ -43,7 +43,8 @@ export class RealmManager {
   private readonly light: HemisphericLight;
   private stabilized = false;
   private exitActivated = false;
-  private readonly authoredCollisionIds: Record<RealmName, Set<number>>;
+  private readonly authoredCollisionMeshes: Record<RealmName, AbstractMesh[]>;
+  private readonly movementSurfaceMeshes: Record<RealmName, AbstractMesh[]>;
 
   constructor(private readonly scene: Scene, private readonly level: Level1Registry) {
     this.scene.collisionsEnabled = true;
@@ -53,17 +54,31 @@ export class RealmManager {
       plate.radius,
     ));
     if (this.anchors.length !== 7) throw new Error(`Expected seven imported Split Plates, found ${this.anchors.length}.`);
-    this.authoredCollisionIds = {
-      MAIN: new Set([
+    this.authoredCollisionMeshes = {
+      MAIN: uniqueMeshes([
         ...level.realms.MAIN.blockerMeshes,
         ...level.realms.MAIN.plateCollisionMeshes,
         ...[...level.ancientTreeVisuals.values()].flatMap((tree) => tree.treeMeshes.MAIN),
-      ].map((mesh) => mesh.uniqueId)),
-      TORN: new Set([
+      ]),
+      TORN: uniqueMeshes([
         ...level.realms.TORN.blockerMeshes,
         ...level.realms.TORN.plateCollisionMeshes,
         ...[...level.ancientTreeVisuals.values()].flatMap((tree) => tree.treeMeshes.TORN),
-      ].map((mesh) => mesh.uniqueId)),
+      ]),
+    };
+    this.movementSurfaceMeshes = {
+      MAIN: uniqueMeshes([
+        ...level.realms.MAIN.groundMeshes,
+        ...level.realms.MAIN.pathMeshes,
+        ...level.realms.MAIN.pitMeshes,
+        ...level.realms.MAIN.plateCollisionMeshes,
+      ]),
+      TORN: uniqueMeshes([
+        ...level.realms.TORN.groundMeshes,
+        ...level.realms.TORN.pathMeshes,
+        ...level.realms.TORN.pitMeshes,
+        ...level.realms.TORN.plateCollisionMeshes,
+      ]),
     };
 
     this.light = new HemisphericLight("realm-ambient", new Vector3(.25, 1, .15), scene);
@@ -261,21 +276,23 @@ export class RealmManager {
   private pickSurfaceBelow(position: Vector3, realm: RealmName): SurfaceHit | null {
     const origin = new Vector3(position.x, Math.max(position.y + 80, 80), position.z);
     const ray = new Ray(origin, Vector3.Down(), 280);
-    const hit = this.scene.pickWithRay(ray, (mesh) => {
-      const metadata = mesh.metadata as { realm?: RealmName; movementSurface?: MovementSurface } | undefined;
-      return metadata?.realm === realm
-        && (metadata.movementSurface === "ground"
-          || metadata.movementSurface === "path"
-          || metadata.movementSurface === "pit"
-          || metadata.movementSurface === "plate");
-    }, false);
-    if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return null;
-    const metadata = hit.pickedMesh.metadata as { movementSurface?: MovementSurface; authoredObject?: string } | undefined;
+    let nearestMesh: AbstractMesh | null = null;
+    let nearestPoint: Vector3 | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const mesh of this.movementSurfaceMeshes[realm]) {
+      const hit = ray.intersectsMesh(mesh, false);
+      if (!hit.hit || !hit.pickedPoint || hit.distance >= nearestDistance) continue;
+      nearestMesh = mesh;
+      nearestPoint = hit.pickedPoint.clone();
+      nearestDistance = hit.distance;
+    }
+    if (!nearestMesh || !nearestPoint) return null;
+    const metadata = nearestMesh.metadata as { movementSurface?: MovementSurface; authoredObject?: string } | undefined;
     if (metadata?.movementSurface !== "ground"
       && metadata?.movementSurface !== "path"
       && metadata?.movementSurface !== "pit"
       && metadata?.movementSurface !== "plate") return null;
-    return { kind: metadata.movementSurface, point: hit.pickedPoint.clone(), authoredObject: metadata.authoredObject };
+    return { kind: metadata.movementSurface, point: nearestPoint, authoredObject: metadata.authoredObject };
   }
 
   getGroundHeight(position: MapPoint) {
@@ -297,12 +314,8 @@ export class RealmManager {
     if (distance <= .12) return true;
     direction.scaleInPlace(1 / distance);
     const origin = from.add(direction.scale(.06));
-    const collisionIds = this.authoredCollisionIds[realm];
-    return this.scene.pickWithRay(
-      new Ray(origin, direction, Math.max(0, distance - .12)),
-      (mesh) => collisionIds.has(mesh.uniqueId),
-      false,
-    )?.hit !== true;
+    const ray = new Ray(origin, direction, Math.max(0, distance - .12));
+    return !this.authoredCollisionMeshes[realm].some((mesh) => ray.intersectsMesh(mesh, false).hit);
   }
 
   private resolveSafeLanding(position: Vector3, realm: RealmName, clearanceRadius: number): AbilityLanding | null {
@@ -523,6 +536,10 @@ export class RealmManager {
 
 function planarDistanceSquared(a: MapPoint, b: MapPoint) {
   return (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+}
+
+function uniqueMeshes(meshes: readonly AbstractMesh[]) {
+  return [...new Map(meshes.map((mesh) => [mesh.uniqueId, mesh])).values()];
 }
 
 function nearestNamedPoint<T extends MapPoint & { name: string }>(position: MapPoint, points: T[]) {

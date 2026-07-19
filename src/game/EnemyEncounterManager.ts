@@ -6,6 +6,8 @@ import {
   AMBIENT_SPAWN_ATTEMPTS,
   AMBIENT_ZONE_RESPAWN_MS,
   AMBIENT_ZONE_RESPAWN_RETRY_MS,
+  ENCOUNTER_LOST_SIGHT_GRACE_MS,
+  ENCOUNTER_SIGHT_CHECK_INTERVAL_MS,
   ENEMY_COLLISION_RADIUS,
   GUARDIAN_COMPOSITION,
   GUARDIAN_GROUP_ALERT_RADIUS,
@@ -93,6 +95,10 @@ type EnemyEncounter = {
   centre: Vector3;
   enemies: EnemyController[];
   alerted: boolean;
+  cachedHasLineOfSight: boolean;
+  lastLineOfSightAt: number;
+  nextLineOfSightCheckAt: number;
+  sightKeeperId: string | null;
   cleared: boolean;
   zone?: EnemySpawnZone;
   respawnDeadline: number | null;
@@ -102,6 +108,8 @@ const REALMS: readonly RealmName[] = ["MAIN", "TORN"];
 const GUARDIAN_PLACEMENT_ATTEMPTS = 180;
 const GUARDIAN_MEMBER_ATTEMPTS = 10;
 const PLACEMENT_REPAIR_INTERVAL_MS = 1_500;
+const ENEMY_OCCUPANCY_CELL_SIZE = 1.25;
+const ENEMY_BODY_SPACING = ENEMY_COLLISION_RADIUS * 2;
 
 export class EnemyEncounterManager {
   private readonly encounters = new Map<string, EnemyEncounter>();
@@ -115,7 +123,10 @@ export class EnemyEncounterManager {
   private levelComplete = false;
   private disposed = false;
   private nextPlacementRepairAt = 0;
+  private placementRepairCursor = 0;
   private readonly placementRepairWarnings = new Set<string>();
+  private readonly enemyOccupancy = new Map<string, EnemyController[]>();
+  private enemyOccupancyRealm: RealmName | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -167,9 +178,23 @@ export class EnemyEncounterManager {
   }
 
   isEnemyBodyBlocking(position: Vector3, ignoredEnemyId?: string) {
-    return this.getRealmEnemies(this.realms.realm).some((enemy) => (
-      enemy.isAlive && enemy.id !== ignoredEnemyId && planarDistance(position, enemy.position) < .86
-    ));
+    const realm = this.realms.realm;
+    if (this.enemyOccupancyRealm !== realm) this.rebuildEnemyOccupancy(realm);
+    const cellX = Math.floor(position.x / ENEMY_OCCUPANCY_CELL_SIZE);
+    const cellZ = Math.floor(position.z / ENEMY_OCCUPANCY_CELL_SIZE);
+    const cellRadius = Math.ceil(ENEMY_BODY_SPACING / ENEMY_OCCUPANCY_CELL_SIZE);
+    for (let offsetX = -cellRadius; offsetX <= cellRadius; offsetX += 1) {
+      for (let offsetZ = -cellRadius; offsetZ <= cellRadius; offsetZ += 1) {
+        const bucket = this.enemyOccupancy.get(occupancyCellKey(cellX + offsetX, cellZ + offsetZ));
+        if (!bucket) continue;
+        if (bucket.some((enemy) => (
+          enemy.isAlive
+          && enemy.id !== ignoredEnemyId
+          && planarDistance(position, enemy.position) < ENEMY_BODY_SPACING
+        ))) return true;
+      }
+    }
+    return false;
   }
 
   reserveChainEnemy(id: string, token: string) {
@@ -188,7 +213,7 @@ export class EnemyEncounterManager {
     const result = enemy.takeDamage(enemy.maxHealth, now);
     if (!result) return null;
     const encounter = this.requireEncounter(result.encounterId);
-    encounter.alerted = true;
+    this.alertEncounter(encounter, now);
     this.events.push({ type: "enemy-hit", hit: result });
     if (result.killed) this.registerKill(encounter, result, now);
     return result;
@@ -215,9 +240,10 @@ export class EnemyEncounterManager {
     if (this.disposed || this.levelComplete) return;
     const activeRealm = this.realms.realm;
     const playerPosition = this.getPlayerPosition().clone();
+    this.rebuildEnemyOccupancy(activeRealm);
     if (now >= this.nextPlacementRepairAt) {
       this.nextPlacementRepairAt = now + PLACEMENT_REPAIR_INTERVAL_MS;
-      this.repairInvalidPlacements();
+      this.repairNextInvalidPlacement();
     }
 
     for (const encounter of this.encounters.values()) {
@@ -228,28 +254,24 @@ export class EnemyEncounterManager {
       }
       if (encounter.realm !== activeRealm) continue;
       const alive = encounter.enemies.filter((enemy) => enemy.isAlive);
-      const guardianApproached = encounter.kind === "GUARDIAN"
-        && planarDistance(playerPosition, encounter.centre) <= GUARDIAN_GROUP_ALERT_RADIUS
-        && alive.some((enemy) => this.realms.hasClearCollisionLine(enemy.position, playerPosition, encounter.realm));
-      if (!this.player.isDead
-        && !encounter.cleared
-        && !encounter.alerted
-        && (guardianApproached || alive.some((enemy) => enemy.detectsPlayer(playerPosition)))) {
-        encounter.alerted = true;
+      if (!this.player.isDead && !encounter.cleared && alive.length > 0) {
+        this.refreshEncounterSight(encounter, alive, playerPosition, now);
       }
-      const withinLeash = !this.player.isDead
+      let groupEngaged = encounter.alerted
+        && !this.player.isDead
         && !encounter.cleared
-        && alive.some((enemy) => enemy.isWithinDisengagement(playerPosition));
-      const groupEngaged = encounter.alerted && withinLeash;
+        && (encounter.cachedHasLineOfSight
+          || now - encounter.lastLineOfSightAt <= ENCOUNTER_LOST_SIGHT_GRACE_MS);
+      if (encounter.alerted && !groupEngaged) {
+        this.resetEncounterAwareness(encounter, now);
+        groupEngaged = false;
+      }
       // Dead enemies remain in their stable encounter registry. Updating them
       // until their short dissolve finishes avoids a per-frame scene scan and
       // keeps guardian completion independent from visual cleanup timing.
       for (const enemy of encounter.enemies) {
         const result = enemy.update(deltaSeconds, now, groupEngaged, playerPosition, this.player);
         if (result.projectile) this.spawnProjectile(result.projectile, now);
-      }
-      if (encounter.alerted && !withinLeash && alive.every((enemy) => enemy.isAtOrigin)) {
-        encounter.alerted = false;
       }
     }
 
@@ -291,7 +313,7 @@ export class EnemyEncounterManager {
       if (!result) continue;
       hits.push(result);
       const encounter = this.requireEncounter(result.encounterId);
-      encounter.alerted = true;
+      this.alertEncounter(encounter, now);
       this.events.push({ type: "enemy-hit", hit: result });
       if (result.killed) this.registerKill(encounter, result, now);
     }
@@ -321,7 +343,7 @@ export class EnemyEncounterManager {
       if (!result) continue;
       hits.push(result);
       const encounter = this.requireEncounter(result.encounterId);
-      encounter.alerted = true;
+      this.alertEncounter(encounter, now);
       this.events.push({ type: "enemy-hit", hit: result });
       if (result.killed) this.registerKill(encounter, result, now);
     }
@@ -351,7 +373,7 @@ export class EnemyEncounterManager {
         this.generateGuardianOrigins(tree, treeIndex, encounter.id)
       ));
       this.clearProjectilesForEncounter(encounter.id);
-      encounter.alerted = false;
+      this.resetEncounterAwareness(encounter, performance.now());
       encounter.cleared = false;
       encounter.respawnDeadline = null;
       encounter.enemies.forEach((enemy, index) => enemy.respawnAt(origins[index]));
@@ -368,20 +390,23 @@ export class EnemyEncounterManager {
     this.clearProjectiles();
     for (const encounter of this.encounters.values()) {
       if (encounter.kind !== "AMBIENT") continue;
-      encounter.alerted = false;
+      this.resetEncounterAwareness(encounter, performance.now());
       for (const enemy of encounter.enemies) enemy.resetToOrigin();
     }
   }
 
   onPlayerDeath() {
     this.clearProjectiles();
-    for (const encounter of this.encounters.values()) encounter.alerted = false;
+    const now = performance.now();
+    for (const encounter of this.encounters.values()) this.resetEncounterAwareness(encounter, now);
     for (const enemy of this.enemyById.values()) enemy.stopCombat();
   }
 
   onRealmChanged() {
     this.clearProjectiles();
     this.setChainHighlights(new Set());
+    this.enemyOccupancy.clear();
+    this.enemyOccupancyRealm = null;
   }
 
   onLevelComplete() {
@@ -437,7 +462,107 @@ export class EnemyEncounterManager {
     this.enemyById.clear();
     this.encounters.clear();
     this.guardianEncounters.clear();
+    this.enemyOccupancy.clear();
+    this.enemyOccupancyRealm = null;
     this.events.length = 0;
+  }
+
+  private refreshEncounterSight(
+    encounter: EnemyEncounter,
+    alive: readonly EnemyController[],
+    playerPosition: Vector3,
+    now: number,
+  ) {
+    if (now < encounter.nextLineOfSightCheckAt) return;
+    encounter.nextLineOfSightCheckAt = now + ENCOUNTER_SIGHT_CHECK_INTERVAL_MS;
+
+    const firstDetection = !encounter.alerted;
+    if (firstDetection
+      && encounter.kind === "GUARDIAN"
+      && planarDistance(playerPosition, encounter.centre) > GUARDIAN_GROUP_ALERT_RADIUS) {
+      encounter.cachedHasLineOfSight = false;
+      return;
+    }
+    const keeper = this.findSightKeeper(
+      encounter,
+      alive,
+      playerPosition,
+      firstDetection && encounter.kind === "AMBIENT",
+    );
+    encounter.cachedHasLineOfSight = keeper !== null;
+    if (!keeper) return;
+    encounter.sightKeeperId = keeper.id;
+    encounter.lastLineOfSightAt = now;
+    encounter.alerted = true;
+  }
+
+  private findSightKeeper(
+    encounter: EnemyEncounter,
+    alive: readonly EnemyController[],
+    playerPosition: Vector3,
+    requireAggressionRange: boolean,
+  ) {
+    const isEligible = (enemy: EnemyController) => (
+      enemy.isAlive && (!requireAggressionRange || enemy.isPlayerWithinAggressionRange(playerPosition))
+    );
+    const cached = encounter.sightKeeperId
+      ? alive.find((enemy) => enemy.id === encounter.sightKeeperId && isEligible(enemy)) ?? null
+      : null;
+    if (cached && this.realms.hasClearCollisionLine(cached.position, playerPosition, encounter.realm)) {
+      return cached;
+    }
+
+    let nearest: EnemyController | null = null;
+    let nearestDistanceSquared = Number.POSITIVE_INFINITY;
+    for (const enemy of alive) {
+      if (enemy === cached || !isEligible(enemy)) continue;
+      const distanceSquared = planarDistanceSquared(enemy.position, playerPosition);
+      if (distanceSquared >= nearestDistanceSquared) continue;
+      nearest = enemy;
+      nearestDistanceSquared = distanceSquared;
+    }
+    if (nearest && this.realms.hasClearCollisionLine(nearest.position, playerPosition, encounter.realm)) {
+      return nearest;
+    }
+    for (const enemy of alive) {
+      if (enemy === cached || enemy === nearest || !isEligible(enemy)) continue;
+      if (this.realms.hasClearCollisionLine(enemy.position, playerPosition, encounter.realm)) return enemy;
+    }
+    return null;
+  }
+
+  private alertEncounter(encounter: EnemyEncounter, now: number) {
+    encounter.alerted = true;
+    encounter.lastLineOfSightAt = now;
+    encounter.nextLineOfSightCheckAt = Math.min(encounter.nextLineOfSightCheckAt, now);
+  }
+
+  private resetEncounterAwareness(encounter: EnemyEncounter, now: number) {
+    encounter.alerted = false;
+    encounter.cachedHasLineOfSight = false;
+    encounter.lastLineOfSightAt = Number.NEGATIVE_INFINITY;
+    encounter.sightKeeperId = null;
+    encounter.nextLineOfSightCheckAt = now
+      + stableTextSeed(encounter.id) % ENCOUNTER_SIGHT_CHECK_INTERVAL_MS;
+  }
+
+  private rebuildEnemyOccupancy(realm: RealmName) {
+    this.enemyOccupancy.clear();
+    this.enemyOccupancyRealm = realm;
+    for (const encounter of this.encounters.values()) {
+      if (encounter.realm !== realm) continue;
+      for (const enemy of encounter.enemies) {
+        if (!enemy.isAlive) continue;
+        const position = enemy.position;
+        const key = occupancyCellKey(
+          Math.floor(position.x / ENEMY_OCCUPANCY_CELL_SIZE),
+          Math.floor(position.z / ENEMY_OCCUPANCY_CELL_SIZE),
+        );
+        const bucket = this.enemyOccupancy.get(key) ?? [];
+        bucket.push(enemy);
+        this.enemyOccupancy.set(key, bucket);
+      }
+    }
   }
 
   private createAmbientEncounters(realm: RealmName) {
@@ -598,6 +723,11 @@ export class EnemyEncounterManager {
       centre: centre.clone(),
       enemies: [],
       alerted: false,
+      cachedHasLineOfSight: false,
+      lastLineOfSightAt: Number.NEGATIVE_INFINITY,
+      nextLineOfSightCheckAt: performance.now()
+        + stableTextSeed(id) % ENCOUNTER_SIGHT_CHECK_INTERVAL_MS,
+      sightKeeperId: null,
       cleared: false,
       zone,
       respawnDeadline: null,
@@ -612,6 +742,7 @@ export class EnemyEncounterManager {
         guardianTreeId,
         origin: origins[index],
         difficulty: this.difficulty,
+        isMovementPositionBlocked: (position, enemyId) => this.isEnemyBodyBlocking(position, enemyId),
       });
       this.enemyById.set(enemy.id, enemy);
       return enemy;
@@ -624,7 +755,7 @@ export class EnemyEncounterManager {
     this.events.push({ type: "enemy-killed", hit, totalKills: this.kills });
     if (encounter.kind === "AMBIENT") {
       if (encounter.enemies.some((enemy) => enemy.isAlive) || encounter.respawnDeadline !== null) return;
-      encounter.alerted = false;
+      this.resetEncounterAwareness(encounter, now);
       encounter.cleared = true;
       encounter.respawnDeadline = now + AMBIENT_ZONE_RESPAWN_MS;
       this.clearProjectilesForEncounter(encounter.id);
@@ -669,30 +800,32 @@ export class EnemyEncounterManager {
     this.clearProjectilesForEncounter(encounter.id);
     encounter.enemies.forEach((enemy, index) => enemy.respawnAt(origins[index]));
     encounter.centre.copyFrom(zone.centre);
-    encounter.alerted = false;
+    this.resetEncounterAwareness(encounter, now);
     encounter.cleared = false;
     encounter.respawnDeadline = null;
   }
 
-  private repairInvalidPlacements() {
-    for (const encounter of this.encounters.values()) {
-      // Chain Execution owns reserved enemies until it releases them. Deferring
-      // a rare placement repair avoids moving a target during that sequence.
-      if (encounter.enemies.some((enemy) => enemy.isReserved)) continue;
-      const storedOriginsValid = this.areStoredOriginsValid(encounter);
-      const hasInvalidLivingPosition = encounter.enemies.some((enemy) => (
-        enemy.isAlive && !this.isLivingEnemyPositionValid(enemy)
-      ));
-      if (storedOriginsValid && !hasInvalidLivingPosition) continue;
+  private repairNextInvalidPlacement() {
+    const encounters = [...this.encounters.values()];
+    if (!encounters.length) return;
+    const encounter = encounters[this.placementRepairCursor % encounters.length];
+    this.placementRepairCursor = (this.placementRepairCursor + 1) % encounters.length;
+    // Imported geometry is static and every origin is validated at startup.
+    // Auditing one stable encounter per interval preserves recovery from a
+    // corrupted placement without producing a burst of hundreds of raycasts.
+    if (encounter.enemies.some((enemy) => enemy.isReserved)) return;
+    const storedOriginsValid = this.areStoredOriginsValid(encounter);
+    const hasInvalidLivingPosition = encounter.enemies.some((enemy) => (
+      enemy.isAlive && !this.isLivingEnemyPositionValid(enemy)
+    ));
+    if (storedOriginsValid && !hasInvalidLivingPosition) return;
 
-      const origins = this.tryRegenerateEncounterOrigins(encounter);
-      if (!origins) continue;
-      const relocateLivingGroup = hasInvalidLivingPosition;
-      encounter.enemies.forEach((enemy, index) => {
-        enemy.repairPlacement(origins[index], relocateLivingGroup && enemy.isAlive);
-      });
-      this.placementRepairWarnings.delete(encounter.id);
-    }
+    const origins = this.tryRegenerateEncounterOrigins(encounter);
+    if (!origins) return;
+    encounter.enemies.forEach((enemy, index) => {
+      enemy.repairPlacement(origins[index], hasInvalidLivingPosition && enemy.isAlive);
+    });
+    this.placementRepairWarnings.delete(encounter.id);
   }
 
   private areStoredOriginsValid(encounter: EnemyEncounter) {
@@ -908,6 +1041,14 @@ function halton(index: number, base: number) {
 
 function planarDistance(a: { x: number; z: number }, b: { x: number; z: number }) {
   return Math.hypot(a.x - b.x, a.z - b.z);
+}
+
+function planarDistanceSquared(a: { x: number; z: number }, b: { x: number; z: number }) {
+  return (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+}
+
+function occupancyCellKey(cellX: number, cellZ: number) {
+  return `${cellX}:${cellZ}`;
 }
 
 function planarDistanceToSegment(

@@ -41,7 +41,7 @@ npm run build
 
 - Choose Easy or Hard before starting. Easy respawns the prince at the authored Main Realm Spawn Plate with full health while preserving tree, crystal, exit, fog, minimap, and cleared-guardian progress. Hard makes enemies tougher, faster, and more aggressive; death resets the complete run while retaining the selected difficulty.
 - Control a procedural prince with collision-aware movement, a basic multi-target sword attack, the Q Arc Slash, safe directional Blink, Time Shift, and Chain Execution.
-- Fight ambient enemy groups placed by authored GLB Spawn Zones in both realms. Each zone uses its named melee/ranged composition and independently restores its full group 30 seconds after every member is defeated.
+- Fight ambient enemy groups placed by authored GLB Spawn Zones in both realms. Each zone uses its named melee/ranged composition and independently restores its full group 60 seconds after every member is defeated.
 - Every uncleansed Ancient Tree has a dedicated Torn Realm group of five guardians: three melee and two ranged. Scan remains locked until all five are defeated, clearing the group restores the active Torn Realm timer to 60 seconds, and the full group returns on a later Torn entry until its tree is cleansed.
 - Shift between the Main and Torn realms at valid Split Plates. Realm state, enemy encounters, guardian clearance, and crystal progress persist across shifts.
 - Scan a cleared tree in the Torn Realm to reveal its active crystal pattern, then return to the Main Realm, activate Cleanse Charge, and break the valid crystals. Cleansing all five Ancient Trees activates the exit.

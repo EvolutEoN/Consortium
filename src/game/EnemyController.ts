@@ -19,6 +19,7 @@ import {
 } from "./EnemyConfig";
 import type { EnemyType } from "./EnemyConfig";
 import type { RealmName } from "./ForestMap";
+import { PLAYER_MAX_STEP_HEIGHT } from "./MovementConfig";
 import type { RealmManager } from "./RealmManager";
 
 export type EnemyEncounterKind = "AMBIENT" | "GUARDIAN";
@@ -69,6 +70,7 @@ export type EnemyControllerOptions = {
   guardianTreeId?: string;
   origin: Vector3;
   difficulty: DifficultySettings;
+  isMovementPositionBlocked?: (position: Vector3, enemyId: string) => boolean;
 };
 
 type OwnedMaterial = {
@@ -88,6 +90,7 @@ const RANGED_BODY_COLOUR = Color3.FromHexString("#6550B8");
 const RANGED_ACCENT_COLOUR = Color3.FromHexString("#D9853F");
 const RANGED_WEAPON_COLOUR = Color3.FromHexString("#4A2A64");
 const DEATH_TINT = Color3.FromHexString("#1A1420");
+const ATTACK_SIGHT_RETRY_MS = 200;
 
 export class EnemyController {
   readonly id: string;
@@ -117,6 +120,8 @@ export class EnemyController {
   private readonly attackCooldownMs: number;
   private readonly attackRange: number;
   private readonly outgoingDamage: number;
+  private readonly isMovementPositionBlocked: (position: Vector3, enemyId: string) => boolean;
+  private readonly gameplayPosition: Vector3;
   private health: number;
   private alive = true;
   private dying = false;
@@ -139,6 +144,7 @@ export class EnemyController {
     this.encounterKind = options.encounterKind;
     this.guardianTreeId = options.guardianTreeId;
     this.origin = options.origin.clone();
+    this.gameplayPosition = options.origin.clone();
 
     const base = ENEMY_BASE_CONFIG[this.type];
     this.maximumHealth = enemyMaximumHealth(this.type, options.difficulty);
@@ -149,6 +155,7 @@ export class EnemyController {
     this.attackCooldownMs = base.attackCooldownMs * options.difficulty.enemyAttackCooldownMultiplier;
     this.attackRange = this.type === "MELEE" ? ENEMY_BASE_CONFIG.MELEE.attackRange : 0;
     this.outgoingDamage = enemyOutgoingDamage(this.type, options.difficulty);
+    this.isMovementPositionBlocked = options.isMovementPositionBlocked ?? (() => false);
 
     this.root = new TransformNode(`enemy-${this.id}`, scene);
     this.root.parent = realms.getRealmRoot(this.realm);
@@ -170,7 +177,7 @@ export class EnemyController {
       subdivisions: 1,
     }, scene);
     this.collisionBody.parent = this.root;
-    this.collisionBody.position.copyFrom(this.origin);
+    this.collisionBody.position.copyFrom(this.gameplayPosition);
     this.collisionBody.isPickable = false;
     this.collisionBody.checkCollisions = true;
     this.collisionBody.ellipsoid.set(ENEMY_COLLISION_RADIUS - .01, .9, ENEMY_COLLISION_RADIUS - .01);
@@ -254,7 +261,7 @@ export class EnemyController {
   get isDying() { return this.dying; }
   get currentHealth() { return this.health; }
   get maxHealth() { return this.maximumHealth; }
-  get position() { return this.collisionBody.getAbsolutePosition().clone(); }
+  get position() { return this.gameplayPosition.clone(); }
   get isAtOrigin() { return planarDistanceSquared(this.position, this.origin) <= ENEMY_RETURN_TOLERANCE ** 2; }
   get isReserved() { return this.reservationToken !== null; }
   isReservedBy(token: string) { return this.reservationToken === token; }
@@ -279,9 +286,13 @@ export class EnemyController {
   }
 
   detectsPlayer(playerPosition: Vector3) {
-    return this.alive
-      && planarDistanceSquared(this.position, playerPosition) <= this.aggressionRadius ** 2
+    return this.isPlayerWithinAggressionRange(playerPosition)
       && this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm);
+  }
+
+  isPlayerWithinAggressionRange(playerPosition: Vector3) {
+    return this.alive
+      && planarDistanceSquared(this.position, playerPosition) <= this.aggressionRadius ** 2;
   }
 
   isWithinDisengagement(playerPosition: Vector3) {
@@ -333,6 +344,7 @@ export class EnemyController {
 
   resetToOrigin() {
     if (!this.alive || this.disposed) return;
+    this.gameplayPosition.copyFrom(this.origin);
     this.collisionBody.position.copyFrom(this.origin);
     this.collisionBody.rotation.y = 0;
     this.health = this.maximumHealth;
@@ -348,8 +360,9 @@ export class EnemyController {
   respawnAt(origin: Vector3) {
     if (this.disposed) return false;
     this.origin.copyFrom(origin);
+    this.gameplayPosition.copyFrom(this.origin);
     this.root.setEnabled(true);
-    this.collisionBody.position.copyFrom(this.origin);
+    this.collisionBody.position.copyFrom(this.gameplayPosition);
     this.collisionBody.rotation.setAll(0);
     this.collisionBody.checkCollisions = true;
     this.health = this.maximumHealth;
@@ -379,6 +392,7 @@ export class EnemyController {
     this.origin.copyFrom(origin);
     if (!relocateLivingEnemy || !this.alive) return true;
     this.root.setEnabled(true);
+    this.gameplayPosition.copyFrom(origin);
     this.collisionBody.position.copyFrom(origin);
     this.collisionBody.checkCollisions = true;
     this.movingThisFrame = false;
@@ -425,8 +439,11 @@ export class EnemyController {
       this.tryMove(direction, this.moveSpeed, deltaSeconds);
       return;
     }
-    if (now < this.nextAttackAt || player.isDead
-      || !this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) return;
+    if (now < this.nextAttackAt || player.isDead) return;
+    if (!this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) {
+      this.nextAttackAt = now + ATTACK_SIGHT_RETRY_MS;
+      return;
+    }
     this.nextAttackAt = now + this.attackCooldownMs;
     player.applyDamage(this.outgoingDamage, this.damageSource("ENEMY_MELEE"), now);
     this.visual.playAttack("basic", now);
@@ -446,8 +463,11 @@ export class EnemyController {
       this.tryMove(direction.scale(-1), this.moveSpeed, deltaSeconds);
     }
 
-    if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt
-      || !this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) return null;
+    if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt) return null;
+    if (!this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) {
+      this.nextAttackAt = now + ATTACK_SIGHT_RETRY_MS;
+      return null;
+    }
     this.nextAttackAt = now + this.attackCooldownMs;
     this.visual.playAttack("basic", now);
     return {
@@ -461,6 +481,7 @@ export class EnemyController {
   private returnToOrigin(deltaSeconds: number) {
     const direction = planarDirection(this.position, this.origin);
     if (planarDistanceSquared(this.position, this.origin) <= ENEMY_RETURN_TOLERANCE ** 2) {
+      this.gameplayPosition.copyFrom(this.origin);
       this.collisionBody.position.copyFrom(this.origin);
       return;
     }
@@ -471,30 +492,24 @@ export class EnemyController {
   private tryMove(direction: Vector3, speed: number, deltaSeconds: number) {
     if (direction.lengthSquared() < .000001) return false;
     const normalized = direction.normalize();
-    const distance = Math.max(0, speed * deltaSeconds);
+    // Keep a single step smaller than the enemy capsule. This prevents a long
+    // frame from tunnelling across thin authored blocker footprints without
+    // invoking Babylon's scene-wide collision coordinator for every enemy.
+    const distance = Math.max(0, speed * Math.min(Math.max(0, deltaSeconds), .05));
+    if (distance <= .000001) return false;
     const current = this.position;
     const steeringAngles = [0, .48, -.48, .95, -.95, Math.PI];
     for (const angle of steeringAngles) {
       const steered = rotatePlanar(normalized, angle);
       const candidate = current.add(steered.scale(distance));
       const landing = this.realms.resolveEnemyLanding(candidate, this.realm, ENEMY_COLLISION_RADIUS);
-      if (!landing || this.realms.isBlockerOccupied(candidate, this.realm, ENEMY_COLLISION_RADIUS)) continue;
-      const before = this.collisionBody.position.clone();
-      this.collisionBody.moveWithCollisions(new Vector3(
-        steered.x * distance,
-        0,
-        steered.z * distance,
-      ));
-      const resolvedPosition = this.position;
-      const resolvedLanding = this.realms.resolveEnemyLanding(resolvedPosition, this.realm, ENEMY_COLLISION_RADIUS);
-      const moved = planarDistance(current, resolvedPosition);
-      if (!resolvedLanding
-        || this.realms.isBlockerOccupied(resolvedPosition, this.realm, ENEMY_COLLISION_RADIUS)
-        || moved < Math.min(.008, distance * .2)) {
-        this.collisionBody.position.copyFrom(before);
-        continue;
-      }
-      this.collisionBody.position.y = resolvedLanding.playerPosition.y;
+      if (!landing
+        || Math.abs(landing.playerPosition.y - current.y) > PLAYER_MAX_STEP_HEIGHT
+        || this.isMovementPositionBlocked(landing.playerPosition, this.id)) continue;
+      const moved = planarDistance(current, landing.playerPosition);
+      if (moved < Math.min(.008, distance * .2)) continue;
+      this.gameplayPosition.copyFrom(landing.playerPosition);
+      this.collisionBody.position.copyFrom(landing.playerPosition);
       this.movingThisFrame = moved > .001;
       return true;
     }

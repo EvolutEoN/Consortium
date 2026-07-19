@@ -18,8 +18,8 @@ import { PLAYER_MAX_STEP_HEIGHT } from "./MovementConfig";
 
 export const LEVEL1_MAIN_ASSET_PATH = "/assets/levels/level1/level1_main_realm.glb";
 export const LEVEL1_TORN_ASSET_PATH = "/assets/levels/level1/level1_torn_realm.glb";
-export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-r1";
-export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-r1";
+export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
+export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
 export const LEVEL1_MAIN_ASSET_URL = `${LEVEL1_MAIN_ASSET_PATH}?revision=${LEVEL1_MAIN_ASSET_REVISION}`;
 export const LEVEL1_TORN_ASSET_URL = `${LEVEL1_TORN_ASSET_PATH}?revision=${LEVEL1_TORN_ASSET_REVISION}`;
 // Backwards-compatible aggregate diagnostics used by the runtime log.
