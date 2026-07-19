@@ -186,7 +186,10 @@ export class InputManager {
       );
       return;
     }
-    if (this.abilities.handleKeyDown(event)) return;
+    if (this.abilities.handleKeyDown(event)) {
+      if (event.key.toUpperCase() === "W" && !event.repeat) this.cancelHeldMovement();
+      return;
+    }
     if (event.repeat || !this.player.canAcceptInput) return;
     const key = event.key.toUpperCase();
     if (key === "`") { this.ui.toggleDebug(); return; }

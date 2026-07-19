@@ -21,7 +21,7 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyId, DifficultySettings> = {
     description: "Recommended for learning the realm-shifting and Ancient Tree loop.",
     playerMaximumHealth: 100,
     meleeEnemyHealth: 3,
-    rangedEnemyHealth: 3,
+    rangedEnemyHealth: 2,
     meleeContactDamage: 4,
     rangedProjectileDamage: 2,
     enemyMovementSpeedMultiplier: 1,

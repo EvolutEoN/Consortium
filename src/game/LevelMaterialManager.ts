@@ -126,7 +126,7 @@ export class LevelMaterialManager {
     material.albedoTexture = baseColor;
     material.albedoColor = Color3.White();
     material.useAlphaFromAlbedoTexture = true;
-    material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
     material.alphaCutOff = .35;
     material.forceDepthWrite = true;
     material.metallic = 0;
@@ -144,16 +144,30 @@ export class LevelMaterialManager {
     const cached = this.corruptedTreeMaterials.get(source);
     if (cached) return cached;
     const clone = source.clone(`${source.name}-corrupted`) ?? source;
-    if (clone === source) return source;
+    if (clone === source) {
+      this.configureVisibilityDrivenMaterial(source);
+      return source;
+    }
     if (clone instanceof PBRMaterial) {
       // Retain the GLB texture and its authored UV layout; only its corrupted
       // presentation is darkened. Cleansing restores the unmodified GLB PBR.
       clone.albedoColor = new Color3(.52, .32, .36);
       clone.emissiveColor = new Color3(.22, .015, .035);
     }
+    this.configureVisibilityDrivenMaterial(clone);
     this.corruptedTreeMaterials.set(source, clone);
     this.ownedTreeStateMaterials.add(clone);
     return clone;
+  }
+
+  private configureVisibilityDrivenMaterial(material: Material) {
+    if (!(material instanceof PBRMaterial)) return;
+    // Imported Ancient Tree materials are authored OPAQUE, which makes Babylon
+    // ignore mesh.visibility for alpha blending. Leaving the mode automatic
+    // keeps the textured tree opaque at visibility 1 and lets camera occlusion
+    // fade it without creating or swapping materials during gameplay.
+    material.transparencyMode = null;
+    material.forceDepthWrite = true;
   }
 
   private createRealmMaterials(realm: RealmName): RealmMaterials {

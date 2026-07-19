@@ -55,6 +55,11 @@ export class AbilityController {
   private blinkStartedAt = 0;
   private blinkCandidate: BlinkCandidate = { point: null, reason: "INVALID TARGET" };
   private pointerInsideCanvas = false;
+  private lastPointerClientX = 0;
+  private lastPointerClientY = 0;
+  private blinkRangeHovered = false;
+  private blinkRangeHoverStartedAt = 0;
+  private readonly removeBlinkRangeHoverListener: () => void;
   private readonly rangeMarker: Mesh;
   private readonly targetReticle: Mesh;
   private readonly rangeMaterial: StandardMaterial;
@@ -114,6 +119,15 @@ export class AbilityController {
     this.targetMaterial.emissiveColor = new Color3(.32, 1, .72);
     this.targetMaterial.alpha = .95;
     this.targetReticle.material = this.targetMaterial;
+    this.removeBlinkRangeHoverListener = this.ui.onAbilityHover("W", (hovered) => {
+      this.blinkRangeHovered = hovered;
+      if (hovered) {
+        this.blinkRangeHoverStartedAt = performance.now();
+        if (this.shouldShowBlinkRange()) this.updateBlinkVisual(this.blinkRangeHoverStartedAt, this.blinkRangeHoverStartedAt);
+      } else if (this.state !== "BlinkTargeting") {
+        this.rangeMarker.setEnabled(false);
+      }
+    });
     this.updateHud(performance.now());
   }
 
@@ -144,9 +158,14 @@ export class AbilityController {
     if (this.awaitingHistoryReseed && this.player.canAcceptInput && !this.realms.isTransitioning) {
       this.reseedHistory(now);
     }
-    if (this.state === "BlinkTargeting") this.updateBlinkVisual(now);
-    else if (this.state === "TimeShifting") this.updateTimeShift(now);
-    else this.recordHistory(now);
+    if (this.state === "BlinkTargeting") {
+      this.updateBlinkVisual(now, this.blinkStartedAt);
+    } else {
+      if (this.shouldShowBlinkRange()) this.updateBlinkVisual(now, this.blinkRangeHoverStartedAt);
+      else this.rangeMarker.setEnabled(false);
+      if (this.state === "TimeShifting") this.updateTimeShift(now);
+      else this.recordHistory(now);
+    }
     this.updateHud(now);
   }
 
@@ -172,7 +191,13 @@ export class AbilityController {
         return true;
       }
       if (this.realms.isTransitioning || this.realms.isCollapsing) return true;
+      if (!this.pointerInsideCanvas) {
+        this.ui.showMessage("BLINK — MOVE CURSOR OVER THE WORLD", 950);
+        return true;
+      }
       this.beginBlink(now);
+      this.updateBlinkCandidate(this.lastPointerClientX, this.lastPointerClientY);
+      this.commitBlink(now);
       return true;
     }
     if (this.state === "BlinkTargeting" || this.state === "TimeShifting") return true;
@@ -198,6 +223,7 @@ export class AbilityController {
   }
 
   handlePointerDown(event: PointerEvent, now = performance.now()) {
+    this.cachePointerPosition(event.clientX, event.clientY);
     if (this.state === "TimeShifting") {
       event.preventDefault();
       event.stopPropagation();
@@ -217,8 +243,8 @@ export class AbilityController {
   }
 
   handlePointerMove(event: PointerEvent) {
+    this.cachePointerPosition(event.clientX, event.clientY);
     if (this.state !== "BlinkTargeting") return false;
-    this.pointerInsideCanvas = true;
     this.updateBlinkCandidate(event.clientX, event.clientY);
     event.preventDefault();
     return true;
@@ -285,6 +311,7 @@ export class AbilityController {
     if (this.disposed) return;
     this.disposed = true;
     this.ready = false;
+    this.removeBlinkRangeHoverListener();
     this.cancelActiveAbility(false, performance.now());
     this.history.length = 0;
     this.rangeMarker.dispose(false, false);
@@ -306,9 +333,10 @@ export class AbilityController {
     this.updateHud(now);
   }
 
-  private updateBlinkVisual(now: number) {
+  private updateBlinkVisual(now: number, startedAt: number) {
+    this.rangeMarker.setEnabled(true);
     this.rangeMarker.position.set(this.player.position.x, this.player.position.y - PLAYER_GROUND_OFFSET + .08, this.player.position.z);
-    const elapsed = Math.max(0, (now - this.blinkStartedAt) / 1000);
+    const elapsed = Math.max(0, (now - startedAt) / 1000);
     if (elapsed < BLINK_RANGE_PULSE_SECONDS) {
       const pulse = 1 + Math.sin(elapsed * Math.PI * 4) * .035;
       this.rangeMarker.scaling.setAll(pulse);
@@ -388,10 +416,28 @@ export class AbilityController {
 
   private exitBlinkTargeting() {
     this.state = "Idle";
-    this.rangeMarker.setEnabled(false);
+    if (this.shouldShowBlinkRange()) this.updateBlinkVisual(performance.now(), this.blinkRangeHoverStartedAt);
+    else this.rangeMarker.setEnabled(false);
     this.targetReticle.setEnabled(false);
     this.blinkCandidate = { point: null, reason: "INVALID TARGET" };
     this.canvas.style.cursor = "";
+  }
+
+  private shouldShowBlinkRange() {
+    return this.blinkRangeHovered
+      && this.ready
+      && this.state === "Idle"
+      && this.player.canAcceptInput
+      && !this.realms.isTransitioning
+      && !this.realms.isCollapsing;
+  }
+
+  private cachePointerPosition(clientX: number, clientY: number) {
+    this.lastPointerClientX = clientX;
+    this.lastPointerClientY = clientY;
+    const rect = this.canvas.getBoundingClientRect();
+    this.pointerInsideCanvas = clientX >= rect.left && clientX <= rect.right
+      && clientY >= rect.top && clientY <= rect.bottom;
   }
 
   private beginTimeShift(now: number) {

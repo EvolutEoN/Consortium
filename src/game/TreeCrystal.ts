@@ -134,10 +134,17 @@ export class TreeCrystal {
           mesh.material = material;
         }
       }
+      if (mesh.material instanceof PBRMaterial) {
+        // Automatic transparency lets the shared camera-occlusion visibility
+        // fade affect these imported OPAQUE crystals while retaining their
+        // authored texture and scan emission at full visibility.
+        mesh.material.transparencyMode = null;
+        mesh.material.forceDepthWrite = true;
+      }
       mesh.metadata = { ...(mesh.metadata ?? {}), crystal: true, treeId, crystalIndex: this.index, realm };
       mesh.isPickable = true;
       mesh.checkCollisions = false;
-      // The fog overlay renders in group 1, after these opaque crystal meshes.
+      // The fog overlay renders in group 1, after these crystal meshes.
       // This lets unexplored fog conceal distant red crystals too.
       mesh.renderingGroupId = 0;
     }

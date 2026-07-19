@@ -12,9 +12,11 @@ import { AbilityRouteResolver } from "./AbilityRouteResolver";
 import {
   ARC_SLASH_COOLDOWN_MS,
   ARC_SLASH_DAMAGE,
+  ARC_SLASH_HEAL_PER_KILL,
   ARC_SLASH_RANGE,
   ARC_SLASH_RECOVERY_MS,
   ARC_SLASH_TRAVEL_DISTANCE,
+  ARC_SLASH_TRAVEL_DURATION_MS,
   ARC_SLASH_TRAVEL_SPEED,
   BASIC_ATTACK_ARC_DEGREES,
   BASIC_ATTACK_DAMAGE,
@@ -98,6 +100,7 @@ type TravellingArcSlash = {
   direction: Vector3;
   travelled: number;
   lastUpdatedAt: number;
+  expiresAt: number;
   hitEnemyIds: Set<string>;
 };
 
@@ -271,6 +274,14 @@ export class PlayerCombatController {
   healToFull() {
     this.currentHealth = this.maximumHealth;
     this.ui.setHealth(this.currentHealth);
+  }
+
+  restoreHealth(amount: number) {
+    if (!this.ready || this.dead || this.levelComplete || amount <= 0) return 0;
+    const before = this.currentHealth;
+    this.currentHealth = Math.min(this.maximumHealth, this.currentHealth + amount);
+    if (this.currentHealth !== before) this.ui.setHealth(this.currentHealth);
+    return this.currentHealth - before;
   }
 
   finishEasyRespawn(now = performance.now()) {
@@ -525,6 +536,7 @@ export class PlayerCombatController {
       direction: direction.clone(),
       travelled: 0,
       lastUpdatedAt: now,
+      expiresAt: now + ARC_SLASH_TRAVEL_DURATION_MS,
       hitEnemyIds: new Set(),
     });
   }
@@ -536,12 +548,13 @@ export class PlayerCombatController {
         this.disposeTravellingArcSlash(index);
         continue;
       }
-      const deltaSeconds = Math.min(.05, Math.max(0, now - slash.lastUpdatedAt) / 1000);
-      slash.lastUpdatedAt = now;
+      const effectiveNow = Math.min(now, slash.expiresAt);
+      const deltaSeconds = Math.max(0, effectiveNow - slash.lastUpdatedAt) / 1000;
+      slash.lastUpdatedAt = effectiveNow;
       const remaining = Math.max(0, ARC_SLASH_TRAVEL_DISTANCE - slash.travelled);
       const step = Math.min(remaining, ARC_SLASH_TRAVEL_SPEED * deltaSeconds);
       if (step <= .0001) {
-        if (remaining <= .0001) this.disposeTravellingArcSlash(index);
+        if (remaining <= .0001 || now >= slash.expiresAt) this.disposeTravellingArcSlash(index);
         continue;
       }
       const previous = slash.mesh.position.clone();
@@ -563,10 +576,11 @@ export class PlayerCombatController {
       if (result) {
         for (const hit of result.hits) slash.hitEnemyIds.add(hit.enemyId);
         this.totalHits += result.hitCount;
+        if (result.killCount > 0) this.restoreHealth(result.killCount * ARC_SLASH_HEAL_PER_KILL);
       }
       slash.travelled += step * clipped.fraction;
       slash.material.alpha = .72 + Math.sin(now * .02) * .12;
-      if (clipped.reachedBoundary || slash.travelled >= ARC_SLASH_TRAVEL_DISTANCE - .0001) {
+      if (clipped.reachedBoundary || now >= slash.expiresAt || slash.travelled >= ARC_SLASH_TRAVEL_DISTANCE - .0001) {
         this.disposeTravellingArcSlash(index);
       }
     }

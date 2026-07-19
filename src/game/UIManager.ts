@@ -66,10 +66,10 @@ export class UIManager {
       <div class="ability-bar" aria-label="Abilities">
         ${abilityMarkup("1", "Scan", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
         ${abilityMarkup("2", "Cleanse Charge", "✧", "Empower crystal cleansing for a short duration.", false, true)}
-        ${abilityMarkup("Q", "Arc Slash", "✦", "Perform an empowered wide sword slash.")}
-        ${abilityMarkup("W", "Blink", "◎", "Teleport to a visible location within range.")}
+        ${abilityMarkup("Q", "Arc Slash", "✦", "Launch an empowered travelling slash. Each kill restores 1 health.")}
+        ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
         ${abilityMarkup("E", "Time Shift", "↶", "Hold to rewind your position by up to five seconds.")}
-        ${abilityMarkup("R", "Chain Execution", "◆", "Select a nearby highlighted enemy, then chain up to 10 executions. Recharges in 45 seconds.")}
+        ${abilityMarkup("R", "Chain Execution", "◆", "Select a nearby highlighted enemy, then chain up to 10 executions. Each kill restores 4 health.")}
       </div>`;
     this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health span"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion");
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
@@ -161,6 +161,18 @@ export class UIManager {
       this.abilityFlashTimers.delete(key);
     }, 180);
     this.abilityFlashTimers.set(key, timer);
+  }
+  onAbilityHover(key: string, listener: (hovered: boolean) => void) {
+    const slot = this.abilitySlots.get(key);
+    if (!slot) return () => {};
+    const onEnter = () => listener(true);
+    const onLeave = () => listener(false);
+    slot.addEventListener("pointerenter", onEnter);
+    slot.addEventListener("pointerleave", onLeave);
+    return () => {
+      slot.removeEventListener("pointerenter", onEnter);
+      slot.removeEventListener("pointerleave", onLeave);
+    };
   }
   setAbilityHud(
     key: string,

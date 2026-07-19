@@ -5,6 +5,7 @@ import {
   BLINK_RANGE,
   CHAIN_EXECUTION_CHAIN_DELAY_MS,
   CHAIN_EXECUTION_COOLDOWN_SECONDS,
+  CHAIN_EXECUTION_HEAL_PER_KILL,
   CHAIN_EXECUTION_INITIAL_SPEED_MULTIPLIER,
   CHAIN_EXECUTION_MAX_KILLS,
 } from "./AbilityConfig";
@@ -224,10 +225,13 @@ export class ChainExecutionController {
   private impactTarget(now: number) {
     if (!this.target) return;
     const targetId = this.target.id;
-    this.enemies.executeReservedEnemy(targetId, this.token, now);
+    const result = this.enemies.executeReservedEnemy(targetId, this.token, now);
     this.enemies.releaseChainReservations(this.token);
     this.player.playAttackAnimation("arc", now);
-    this.killed += 1;
+    if (result?.killed) {
+      this.killed += 1;
+      this.combat.restoreHealth(CHAIN_EXECUTION_HEAL_PER_KILL);
+    }
     this.target = null;
     this.targetLanding = null;
     if (this.killed >= CHAIN_EXECUTION_MAX_KILLS) {
