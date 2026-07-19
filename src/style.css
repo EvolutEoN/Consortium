@@ -76,9 +76,9 @@ body { margin: 0; overflow: hidden; }
 .ability.disabled { border-color: #4a5364; filter: saturate(.35); color: #8791a2; }
 .ability.disabled .ability-status { color: #9aa3b3; }
 .ability.disabled .ability-icon, .ability.disabled .label { opacity: .42; }
-.ability-lock { position: absolute; z-index: 4; right: 8px; bottom: 8px; padding: 2px 5px; border: 1px solid #7c879855; background: #080b11cc; color: #9aa3b3; font: 800 8px/1 ui-monospace, monospace; letter-spacing: .08em; }
+.ability-lock { position: absolute; z-index: 6; top: 50%; left: 50%; display: grid; place-items: center; width: calc(100% - 10px); min-height: 48px; padding: 6px 5px; transform: translate(-50%, -50%); border: 1px solid #a9b6ca99; background: #070b12f2; box-shadow: 0 0 18px #000c, inset 0 0 14px #a7b8d21c; color: #d3dbe8; font: 900 9px/1.18 ui-monospace, monospace; letter-spacing: .05em; text-align: center; white-space: normal; }
 .ability-lock.hidden { display: none; }
-.tree-ability.disabled .ability-status { white-space: normal; text-align: center; line-height: 1.15; }
+.tree-ability.disabled .ability-status { opacity: 0; }
 .ability-duration { position: absolute; z-index: 5; left: 50%; bottom: 5px; transform: translateX(-50%); width: calc(100% - 12px); color: #c9f8ff; font: 900 9px/1 ui-monospace, monospace; text-align: center; opacity: 0; transition: opacity .12s; }
 .ability-duration.visible { opacity: 1; }
 .ability-tooltip { position: absolute; z-index: 8; bottom: calc(clamp(17px, 3.45vh, 32px) + clamp(79px, 10.4vh, 95px) + 108px); left: 50%; transform: translate(-50%, 9px); width: min(550px, calc(100vw - 40px)); padding: 11px 16px; border: 1px solid #88aee277; background: #0d1524e8; color: #d7e8ff; font-size: 15px; font-weight: 700; line-height: 1.4; text-align: center; opacity: 0; transition: opacity .14s, transform .14s; }
@@ -105,6 +105,7 @@ body { margin: 0; overflow: hidden; }
   .ability.tree-ability { padding: 4px 5px; }
   .tree-ability .ability-top { display: grid; justify-items: center; justify-content: center; gap: 1px; padding: 0; }
   .tree-ability .ability-status { max-width: 51px; overflow: hidden; font-size: 5.5px; text-overflow: clip; }
+  .tree-ability .ability-lock { min-height: 42px; padding: 4px; font-size: 7px; letter-spacing: .02em; }
 }
 .debug { position: absolute; top: 29px; left: 29px; min-width: 288px; padding: 14px; border: 1px solid #8090a555; background: #0d1320e6; font: 15px/1.55 ui-monospace, monospace; white-space: pre-line; }
 .debug.hidden { display: none; }

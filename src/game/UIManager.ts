@@ -74,8 +74,8 @@ export class UIManager {
       <div class="stabilized hidden"><h1>EXIT PORTAL UNLOCKED</h1><p>FIND THE EXIT</p></div>
       <div class="completion hidden"><h1>LEVEL COMPLETE</h1><p>THE EXIT HAS BEEN REACHED</p></div>
       <div class="ability-bar" aria-label="Abilities">
-        ${abilityMarkup("1", "Scan", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
-        ${abilityMarkup("2", "Cleanse Charge", "✧", "Empower crystal cleansing for a short duration.", false, true)}
+        ${abilityMarkup("1", "Paracausal Sight", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
+        ${abilityMarkup("2", "Destructive Force", "✧", "Empower crystal cleansing for a short duration.", false, true)}
         ${abilityMarkup("Q", "Arc Slash", "✦", "Launch a wide glowing-blue travelling slash. Each kill restores 2 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
         ${abilityMarkup("E", "Time Shift", "↶", "Press E to instantly rewind up to five seconds. Lost health from that moment recovers gradually.")}
@@ -264,6 +264,7 @@ export class UIManager {
     const duration = slot.querySelector<HTMLElement>(".ability-duration");
     const lock = slot.querySelector<HTMLElement>(".ability-lock");
     lock?.classList.toggle("hidden", mode !== "disabled");
+    if (lock && mode === "disabled") lock.textContent = `🔒 ${display.statusText ?? "LOCKED"}`;
     if (status) status.textContent = display.statusText ?? (mode === "disabled"
       ? "LOCKED"
       : mode === "active"

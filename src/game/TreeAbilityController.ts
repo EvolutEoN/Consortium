@@ -94,17 +94,17 @@ export class TreeAbilityController {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
     if (this.realms.realm !== "TORN") {
-      this.ui.showMessage("SCAN RESPONDS ONLY IN THE TORN REALM", 1500);
+      this.ui.showMessage("PARACAUSAL SIGHT RESPONDS ONLY IN THE TORN REALM", 1500);
       return;
     }
     const tree = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.scanRadius);
     if (tree && !this.guardians.isGuardianCleared(tree.id)) {
       this.scanRejectedPressCount += 1;
-      this.ui.showMessage("DEFEAT THE FIVE TREE GUARDIANS BEFORE SCANNING", 1800, 3);
+      this.ui.showMessage("DEFEAT THE FIVE TREE GUARDIANS BEFORE USING PARACAUSAL SIGHT", 1800, 3);
       return;
     }
-    if (now < this.scanRevealEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Scan reveal is already active"); return; }
-    if (now < this.scanCooldownEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Scan is recharging"); return; }
+    if (now < this.scanRevealEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Paracausal Sight is already active"); return; }
+    if (now < this.scanCooldownEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Paracausal Sight is recharging"); return; }
 
     this.scanRevealEndsAt = 0;
     this.scanCooldownEndsAt = now + SCAN_COOLDOWN_MS;
@@ -119,26 +119,26 @@ export class TreeAbilityController {
 
     this.scanRevealEndsAt = now + SCAN_REVEAL_DURATION_MS;
     this.scanTreeId = tree.id;
-    this.ui.showMessage("SCAN COMPLETE — REMEMBER THE ACTIVE CORES", 1_000, 4);
+    this.ui.showMessage("PARACAUSAL SIGHT COMPLETE — REMEMBER THE ACTIVE CORES", 1_000, 4);
   }
 
   tryActivateCleanseCharge() {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
     if (this.realms.realm !== "MAIN") {
-      this.ui.showMessage("CLEANSE CHARGE RESPONDS ONLY IN THE MAIN REALM", 1500);
+      this.ui.showMessage("DESTRUCTIVE FORCE RESPONDS ONLY IN THE MAIN REALM", 1500);
       return;
     }
     this.advanceCleanseState(now);
     if (this.puzzle.isComplete) { this.ui.showMessage("The forest is already stabilized"); return; }
-    if (this.cleanseState === "active") { this.cleanseRejectedPressCount += 1; this.ui.showMessage("Cleanse Charge is already active"); return; }
-    if (this.cleanseState === "cooldown") { this.cleanseRejectedPressCount += 1; this.ui.showMessage("Cleanse Charge is recharging"); return; }
+    if (this.cleanseState === "active") { this.cleanseRejectedPressCount += 1; this.ui.showMessage("Destructive Force is already active"); return; }
+    if (this.cleanseState === "cooldown") { this.cleanseRejectedPressCount += 1; this.ui.showMessage("Destructive Force is recharging"); return; }
     this.cleanseState = "active";
     this.cleanseActiveEndsAt = now + CLEANSE_CHARGE_DURATION_MS;
     this.cleanseCooldownEndsAt = 0;
     this.cleanseActivationCount += 1;
     this.setAuraEnabled(true);
-    this.ui.showMessage("CLEANSE CHARGE ACTIVE — LEFT-CLICK A NEARBY CORE", 1500);
+    this.ui.showMessage("DESTRUCTIVE FORCE ACTIVE — LEFT-CLICK A NEARBY CORE", 1500);
   }
 
   tryCrystalClick() {
@@ -166,7 +166,7 @@ export class TreeAbilityController {
         this.scanRevealEndsAt = 0;
         this.scanTreeId = null;
       }
-      this.ui.showMessage("WRONG CORE — PATTERN CHANGED. RETURN TO THE TORN REALM AND SCAN AGAIN", 1800);
+      this.ui.showMessage("WRONG CORE — PATTERN CHANGED. RETURN TO THE TORN REALM AND USE PARACAUSAL SIGHT AGAIN", 1800);
       return true;
     }
     return false;
