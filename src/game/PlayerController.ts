@@ -93,6 +93,10 @@ export class PlayerController {
     this.visual.playHitVisual(now);
   }
 
+  setKillStreakTier(tier: number, now = performance.now()) {
+    this.visual.setKillStreakTier(tier, now);
+  }
+
   setDestination(surfacePoint: Vector3, surfaceKind: MovementSurface) {
     if (!this.canAcceptInput) return false;
     const destination = surfacePoint.add(new Vector3(0, .97, 0));

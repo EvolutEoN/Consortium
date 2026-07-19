@@ -17,6 +17,13 @@ export class UIManager {
   private readonly health: HTMLElement;
   private readonly healthFill: HTMLElement;
   private readonly healthVignette: HTMLElement;
+  private readonly killStreak: HTMLElement;
+  private readonly killStreakCount: HTMLElement;
+  private readonly killStreakTimer: HTMLElement;
+  private readonly killStreakFill: HTMLElement;
+  private readonly killCallout: HTMLElement;
+  private readonly killCalloutText: HTMLElement;
+  private readonly killCalloutCount: HTMLElement;
   private readonly gameCanvas: HTMLElement | null;
   private readonly shift: HTMLElement;
   private readonly blinkFx: HTMLElement;
@@ -44,6 +51,7 @@ export class UIManager {
   private blinkFxTimer = 0;
   private timeShiftFxTimer = 0;
   private damageFxTimer = 0;
+  private killStreakBurstTimer = 0;
   private collapseTimer = 0;
   private readonly abilityFlashTimers = new Map<string, number>();
   private readonly abilitySlots = new Map<string, HTMLElement>();
@@ -66,6 +74,8 @@ export class UIManager {
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
       <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
+      <div class="kill-streak hidden" role="status" aria-live="polite"><div class="kill-streak-main"><span>STREAK</span><strong class="kill-streak-count">1</strong><span class="kill-streak-timer">30.0s</span></div><div class="kill-streak-track"><span class="kill-streak-fill"></span></div></div>
+      <div class="kill-callout hidden" aria-live="polite"><strong class="kill-callout-text">THE BLADE STIRS</strong><span class="kill-callout-count">STREAK ×1</span></div>
       <div class="objective"><div class="objective-content"></div><button class="objective-toggle" type="button" aria-label="Collapse objective panel" aria-expanded="true"><span aria-hidden="true">&#9664;</span></button></div>
       <div class="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
       <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
@@ -81,7 +91,7 @@ export class UIManager {
         ${abilityMarkup("E", "Time Shift", "↶", "Press E to instantly rewind up to five seconds. Lost health from that moment recovers gradually.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
       </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
     this.objectiveContent = this.require(".objective-content");
     this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
@@ -185,6 +195,36 @@ export class UIManager {
     this.healthFill.style.boxShadow = `0 0 14px hsl(${hue} 88% 52% / .66)`;
     this.healthVignette.style.setProperty("--health-danger-opacity", danger.toFixed(3));
   }
+  setKillStreak(kills: number, remainingMs: number, visualTier: number, callout: string, burst: boolean) {
+    const safeKills = Math.max(1, Math.floor(kills));
+    const safeRemaining = Math.max(0, Math.min(30_000, remainingMs));
+    const safeTier = Math.max(0, Math.min(10, Math.floor(visualTier)));
+    this.killStreak.classList.remove("hidden");
+    this.killStreak.dataset.tier = String(safeTier);
+    this.killStreakCount.textContent = String(safeKills);
+    this.killStreakTimer.textContent = `${(safeRemaining / 1000).toFixed(1)}s`;
+    this.killStreakFill.style.width = `${safeRemaining / 30_000 * 100}%`;
+    if (!burst) return;
+    window.clearTimeout(this.killStreakBurstTimer);
+    this.killCalloutText.textContent = callout;
+    this.killCalloutCount.textContent = `STREAK ×${safeKills}`;
+    this.killCallout.classList.remove("hidden", "visible");
+    void this.killCallout.offsetWidth;
+    this.killCallout.classList.add("visible");
+    this.killStreakBurstTimer = window.setTimeout(() => {
+      this.killCallout.classList.remove("visible");
+      this.killCallout.classList.add("hidden");
+      this.killStreakBurstTimer = 0;
+    }, 1_350);
+  }
+  clearKillStreak() {
+    window.clearTimeout(this.killStreakBurstTimer);
+    this.killStreakBurstTimer = 0;
+    this.killStreak.classList.add("hidden");
+    this.killStreakFill.style.width = "0%";
+    this.killCallout.classList.remove("visible");
+    this.killCallout.classList.add("hidden");
+  }
   playDamageEffect() {
     window.clearTimeout(this.damageFxTimer);
     this.healthVignette.classList.remove("damage-hit");
@@ -265,9 +305,9 @@ export class UIManager {
     const lock = slot.querySelector<HTMLElement>(".ability-lock");
     lock?.classList.toggle("hidden", mode !== "disabled");
     if (lock && mode === "disabled") lock.textContent = `🔒 ${display.statusText ?? "LOCKED"}`;
-    if (status) status.textContent = display.statusText ?? (mode === "disabled"
+    if (status) status.textContent = mode === "disabled"
       ? "LOCKED"
-      : mode === "active"
+      : display.statusText ?? (mode === "active"
         ? (key === "W" ? "TARGETING" : key === "E" ? "REWINDING" : "ACTIVE")
         : mode === "cooldown" ? "RECHARGING" : "READY");
     if (cooldown) cooldown.textContent = mode === "cooldown" ? `${roundedRemaining.toFixed(1)}s` : "";
@@ -342,6 +382,7 @@ export class UIManager {
       ".realm-name",
       ".objective",
       ".health",
+      ".kill-streak:not(.hidden)",
       ".prompt.visible",
       ".torn-timer:not(.hidden)",
       ".debug:not(.hidden)",
@@ -390,6 +431,7 @@ export class UIManager {
     window.clearTimeout(this.blinkFxTimer);
     window.clearTimeout(this.timeShiftFxTimer);
     window.clearTimeout(this.damageFxTimer);
+    window.clearTimeout(this.killStreakBurstTimer);
     window.clearTimeout(this.collapseTimer);
     for (const timer of this.abilityFlashTimers.values()) window.clearTimeout(timer);
     this.abilityFlashTimers.clear();
@@ -402,6 +444,7 @@ export class UIManager {
     this.blinkFxTimer = 0;
     this.timeShiftFxTimer = 0;
     this.damageFxTimer = 0;
+    this.killStreakBurstTimer = 0;
     this.collapseTimer = 0;
   }
   private hideTransientEffects() {
@@ -411,6 +454,7 @@ export class UIManager {
     this.shift.classList.remove("active");
     this.blinkFx.classList.remove("active");
     this.healthVignette.classList.remove("damage-hit");
+    this.clearKillStreak();
     this.gameCanvas?.classList.remove("damage-shake");
     this.timeShiftFx.classList.remove("active");
     this.collapse.classList.remove("active");
@@ -444,7 +488,7 @@ function abilityMarkup(key: string, label: string, icon: string, tooltip: string
     <span class="label">${label}</span>
     <span class="ability-duration"></span>
     <span class="cooldown-shade"><strong class="cooldown-value"></strong></span>
-    ${disabled ? '<span class="ability-lock" aria-hidden="true">🔒</span>' : ""}
+    ${circular ? '<span class="ability-lock hidden" aria-hidden="true">🔒 LOCKED IN CURRENT REALM</span>' : ""}
   </div>`;
 }
 

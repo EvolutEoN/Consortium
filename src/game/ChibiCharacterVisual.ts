@@ -48,6 +48,7 @@ export class ChibiCharacterVisual {
   private readonly baseScale: number;
   private readonly bobMultiplier: number;
   private readonly weaponRestRotation: Vector3;
+  private readonly visualMeshes: Mesh[] = [];
   private readonly ownedMaterials = new Set<StandardMaterial>();
   private readonly materialBases = new Map<StandardMaterial, MaterialBase>();
   private walkBlend = 0;
@@ -124,6 +125,7 @@ export class ChibiCharacterVisual {
   }
 
   get materialHandles(): readonly StandardMaterial[] { return [...this.ownedMaterials]; }
+  get weaponRoot(): TransformNode { return this.weapon; }
 
   update(now: number, deltaSeconds: number, moving: boolean) {
     if (this.disposed) return;
@@ -196,6 +198,14 @@ export class ChibiCharacterVisual {
     this.abilityLean = Math.max(-.28, Math.min(.28, lean));
   }
 
+  setOutline(color: Color3, width: number, active: boolean) {
+    for (const mesh of this.visualMeshes) {
+      mesh.renderOutline = active;
+      mesh.outlineColor.copyFrom(color);
+      mesh.outlineWidth = Math.max(0, width);
+    }
+  }
+
   setEnabled(enabled: boolean) {
     this.root.setEnabled(enabled);
   }
@@ -229,6 +239,7 @@ export class ChibiCharacterVisual {
     for (const material of this.ownedMaterials) material.dispose(false, false);
     this.ownedMaterials.clear();
     this.materialBases.clear();
+    this.visualMeshes.length = 0;
   }
 
   private createMaterial(scene: Scene, name: string, diffuse: Color3, emissive: Color3) {
@@ -377,6 +388,7 @@ export class ChibiCharacterVisual {
     mesh.checkCollisions = false;
     mesh.renderingGroupId = renderingGroupId;
     mesh.metadata = { chibiVisual: true, cameraOccluder: false };
+    this.visualMeshes.push(mesh);
   }
 
   private applyTint(now: number) {

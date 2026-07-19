@@ -14,6 +14,7 @@ import { FogOfWarController } from "./FogOfWarController";
 import type { RealmName } from "./ForestMap";
 import { InputManager } from "./InputManager";
 import { IsometricCameraController } from "./IsometricCameraController";
+import { KillStreakController } from "./KillStreakController";
 import { LEVEL_NORTH_VECTOR } from "./Level1Config";
 import { LEVEL1_ASSET_REVISION, LEVEL1_ASSET_URL, Level1Loader } from "./Level1Loader";
 import { MinimapController } from "./MinimapController";
@@ -46,6 +47,7 @@ export class Game {
   private abilities!: AbilityController;
   private chainExecution!: ChainExecutionController;
   private combat!: PlayerCombatController;
+  private killStreak!: KillStreakController;
   private enemies!: EnemyEncounterManager;
   private fogOfWar!: FogOfWarController;
   private minimap!: MinimapController;
@@ -131,6 +133,7 @@ export class Game {
     );
     this.realms = new RealmManager(this.scene, level);
     this.player = new PlayerController(this.scene, level.spawnPosition);
+    this.killStreak = new KillStreakController(this.player, this.ui);
     this.fogOfWar = new FogOfWarController(this.scene, level);
 
     this.treePuzzle = new TreeCrystalPuzzle(this.scene, this.realms, level.treeSites);
@@ -269,6 +272,7 @@ export class Game {
     this.chainExecution?.dispose();
     this.enemies?.dispose();
     this.combat?.dispose();
+    this.killStreak?.dispose();
     this.abilities?.dispose();
     this.treeAbilities?.dispose();
     this.player?.dispose();
@@ -387,6 +391,7 @@ export class Game {
       this.cameraOcclusion.update(delta, this.player.position, this.realms.realm);
       this.treeAbilities.update(now);
       this.processEnemyEvents(now);
+      this.killStreak.update(now);
 
       const deathEvent = this.combat.takeDeathEvent();
       if (deathEvent) this.beginPlayerDeath(deathEvent, now);
@@ -408,6 +413,7 @@ export class Game {
         this.abilities.onLevelComplete(now);
         this.chainExecution.onLevelComplete(now);
         this.combat.onLevelComplete(now);
+        this.killStreak.reset();
         this.enemies.onLevelComplete();
         this.realms.stopTimersForLevelComplete();
         this.collapseCompletesAt = 0;
@@ -427,7 +433,7 @@ export class Game {
         if (!message || message.priority < 1) message = { text: "ENEMY HIT", duration: 550, priority: 1 };
       } else if (event.type === "enemy-killed") {
         this.combat.onEnemyKilled(now);
-        if (!message || message.priority < 2) message = { text: "ENEMY KILLED", duration: 850, priority: 2 };
+        this.killStreak.onEnemyKilled(event.hit.enemyId, now);
       } else if (event.type === "guardian-progress") {
         if (!message || message.priority <= 3) {
           message = {
@@ -454,6 +460,7 @@ export class Game {
     this.abilities.onPlayerDeath(now);
     this.chainExecution.onPlayerDeath(now);
     this.treeAbilities.onPlayerDeath(now);
+    this.killStreak.reset();
     this.enemies.onPlayerDeath();
     this.deathCompletesAt = now + (event.source === "PIT" ? PLAYER_PIT_RESPAWN_MS : PLAYER_DEATH_RESPAWN_MS);
     if (event.source === "PIT") {
@@ -529,6 +536,7 @@ export class Game {
       `Difficulty: ${this.difficulty.label.toUpperCase()}`,
       `Realm: ${this.realms.realm}`,
       this.combat.debugLine(now),
+      this.killStreak.debugLine(now),
       this.enemies.debugLine(position),
       `Movement speed: ${this.player.moveSpeed.toFixed(1)}`,
       `Realm plate step: ${stats.realmPlateCollisionHeight.toFixed(3)} / player max ${this.player.maxStepHeight.toFixed(3)}`,
@@ -567,6 +575,7 @@ export class Game {
     this.abilities.onPlayerDeath(now);
     this.chainExecution.onPlayerDeath(now);
     this.enemies.onPlayerDeath();
+    this.killStreak.reset();
     this.player.beginRealmCollapseDeath();
     this.treeAbilities.onRealmCollapse(now);
     this.ui.playRealmCollapseEffect(REALM_COLLAPSE_EFFECT_MS);
