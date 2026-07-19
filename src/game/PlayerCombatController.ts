@@ -13,6 +13,7 @@ import {
   ARC_SLASH_COOLDOWN_MS,
   ARC_SLASH_DAMAGE,
   ARC_SLASH_HEAL_PER_KILL,
+  ARC_SLASH_KNOCKBACK_DISTANCE,
   ARC_SLASH_RANGE,
   ARC_SLASH_RECOVERY_MS,
   ARC_SLASH_ARC_DEGREES,
@@ -80,6 +81,7 @@ export interface CombatEnemyTargets {
     current: Vector3,
     halfWidth: number,
     damage: number,
+    knockbackDistance: number,
     ignoredEnemyIds: ReadonlySet<string>,
     now: number,
   ): {
@@ -124,6 +126,7 @@ export class PlayerCombatController {
   private deathEvent: PlayerDeathEvent | null = null;
   private basicRecoveryEndsAt = 0;
   private arcSlashCooldownEndsAt = 0;
+  private arcSlashCooldownDurationMs = ARC_SLASH_COOLDOWN_MS;
   private attackStateEndsAt = 0;
   private attackState: "IDLE" | "BASIC" | "ARC_SLASH" = "IDLE";
   private readonly slashEffects: SlashEffect[] = [];
@@ -266,7 +269,8 @@ export class PlayerCombatController {
       if (assistedTarget) this.player.faceTowards(assistedTarget.position);
     }
     this.player.stop();
-    this.arcSlashCooldownEndsAt = now + ARC_SLASH_COOLDOWN_MS;
+    this.arcSlashCooldownDurationMs = ARC_SLASH_COOLDOWN_MS * (this.realms.realm === "TORN" ? .5 : 1);
+    this.arcSlashCooldownEndsAt = now + this.arcSlashCooldownDurationMs;
     this.basicRecoveryEndsAt = Math.max(this.basicRecoveryEndsAt, now + ARC_SLASH_RECOVERY_MS);
     this.attackStateEndsAt = now + ARC_SLASH_RECOVERY_MS;
     this.attackState = "ARC_SLASH";
@@ -281,11 +285,12 @@ export class PlayerCombatController {
 
   applyDamage(amount: number, source: EnemyDamageSource, now = performance.now()) {
     if (!this.ready || this.dead || this.levelComplete || this.invulnerable || this.abilities.isTimeShifting || amount <= 0) return false;
-    this.currentHealth = Math.max(0, this.currentHealth - amount);
+    const appliedAmount = amount * (this.realms.realm === "TORN" ? 2 : 1);
+    this.currentHealth = Math.max(0, this.currentHealth - appliedAmount);
     this.ui.setHealth(this.currentHealth);
     this.ui.playDamageEffect();
     this.player.playHitVisual(now);
-    this.ui.showMessage(`PLAYER HIT — ${Math.ceil(amount)} DAMAGE`, 750, 1);
+    this.ui.showMessage(`PLAYER HIT — ${Math.ceil(appliedAmount)} DAMAGE`, 750, 1);
     if (this.currentHealth <= 0) this.beginDeath(source, now);
     return true;
   }
@@ -664,6 +669,7 @@ export class PlayerCombatController {
         current,
         ARC_SLASH_TRAVEL_HALF_WIDTH,
         ARC_SLASH_DAMAGE,
+        ARC_SLASH_KNOCKBACK_DISTANCE,
         slash.hitEnemyIds,
         now,
       );
@@ -701,7 +707,7 @@ export class PlayerCombatController {
       "Q",
       !this.ready || this.levelComplete || this.dead ? "disabled" : active ? "active" : remaining > 0 ? "cooldown" : "ready",
       remaining,
-      ARC_SLASH_COOLDOWN_MS / 1000,
+      this.arcSlashCooldownDurationMs / 1000,
       null,
       { statusText: active ? "SLASHING" : undefined },
     );

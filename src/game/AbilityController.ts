@@ -51,6 +51,8 @@ export class AbilityController {
   private disposed = false;
   private blinkCooldownEndsAt = 0;
   private timeShiftCooldownEndsAt = 0;
+  private blinkCooldownDurationSeconds = BLINK_COOLDOWN_SECONDS;
+  private timeShiftCooldownDurationSeconds = TIME_SHIFT_COOLDOWN_SECONDS;
   private readonly routes: AbilityRouteResolver;
   private enemyBodyBlocked: (position: Vector3, ignoredEnemyId?: string) => boolean = () => false;
   private readPlayerHealth: (() => number) | null = null;
@@ -415,7 +417,8 @@ export class AbilityController {
     this.ui.playBlinkEffect();
     this.recordHistory(now + .001, true);
     this.fogOfWar.revealImmediately(now, this.realms.realm, this.player.position);
-    this.blinkCooldownEndsAt = now + BLINK_COOLDOWN_SECONDS * 1000;
+    this.blinkCooldownDurationSeconds = BLINK_COOLDOWN_SECONDS * this.realmCooldownMultiplier();
+    this.blinkCooldownEndsAt = now + this.blinkCooldownDurationSeconds * 1000;
     this.blinkCasts += 1;
     this.exitBlinkTargeting();
     this.updateHud(now);
@@ -527,7 +530,8 @@ export class AbilityController {
     this.historySegment += 1;
     this.lastHistorySampleAt = Number.NEGATIVE_INFINITY;
     this.recordHistory(now, true);
-    this.timeShiftCooldownEndsAt = now + TIME_SHIFT_COOLDOWN_SECONDS * 1000;
+    this.timeShiftCooldownDurationSeconds = TIME_SHIFT_COOLDOWN_SECONDS * this.realmCooldownMultiplier();
+    this.timeShiftCooldownEndsAt = now + this.timeShiftCooldownDurationSeconds * 1000;
     this.timeShiftUses += 1;
     this.selectedRewindSeconds = 0;
     this.updateHud(now);
@@ -624,19 +628,23 @@ export class AbilityController {
       "W",
       this.state === "BlinkTargeting" ? "active" : blinkRemaining > 0 ? "cooldown" : "ready",
       blinkRemaining,
-      BLINK_COOLDOWN_SECONDS,
+      this.blinkCooldownDurationSeconds,
     );
     this.ui.setAbilityHud(
       "E",
       this.state === "TimeShifting" ? "active" : timeRemaining > 0 ? "cooldown" : "ready",
       timeRemaining,
-      TIME_SHIFT_COOLDOWN_SECONDS,
+      this.timeShiftCooldownDurationSeconds,
       this.state === "TimeShifting" ? this.selectedRewindSeconds : null,
     );
   }
 
   private cooldownRemaining(deadline: number, now: number) {
     return Math.max(0, deadline - now);
+  }
+
+  private realmCooldownMultiplier() {
+    return this.realms.realm === "TORN" ? .5 : 1;
   }
 }
 

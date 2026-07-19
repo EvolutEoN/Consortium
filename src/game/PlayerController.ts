@@ -12,6 +12,8 @@ import { PlayerVisualController } from "./PlayerVisualController";
 import type { PlayerAttackAnimation } from "./PlayerVisualController";
 import type { RealmManager } from "./RealmManager";
 
+const PLAYER_PIT_COMMIT_DISTANCE = 1.45;
+
 export class PlayerController {
   readonly mesh: Mesh;
   private readonly collisionMaterial: StandardMaterial;
@@ -285,6 +287,16 @@ export class PlayerController {
     const direction = offset.scale(1 / remaining);
     const distance = Math.min(this.activeMoveSpeed * deltaSeconds, remaining);
     const before = this.mesh.position.clone();
+    if (this.destinationSurface === "pit" && remaining <= PLAYER_PIT_COMMIT_DISTANCE) {
+      // Ground and pit helpers overlap in the imported map. Once the player has
+      // safely navigated to a deliberately selected pit destination, commit the
+      // fall instead of allowing the ground helper to mask the hole forever.
+      this.mesh.position.x += direction.x * distance;
+      this.mesh.position.z += direction.z * distance;
+      this.mesh.rotation.y = Math.atan2(direction.x, direction.z);
+      this.beginFall();
+      return;
+    }
     const currentSurface = realms.getSurfaceBelow(before);
     // Probe beyond the capsule's leading edge. Testing only the capsule centre
     // notices a plate too late because the ellipsoid has already contacted its

@@ -370,6 +370,36 @@ export class EnemyController {
     this.updateHealthPips();
   }
 
+  applyKnockback(direction: Vector3, distance: number, now: number): EnemyHitResult | null {
+    if (!this.alive || this.disposed || distance <= 0 || direction.lengthSquared() < .000001) return null;
+    const normalized = new Vector3(direction.x, 0, direction.z).normalize();
+    const maximumStepDistance = .22;
+    let remaining = distance;
+    while (remaining > .0001) {
+      const step = Math.min(maximumStepDistance, remaining);
+      const current = this.position;
+      const candidate = current.add(normalized.scale(step));
+      if (!this.realms.hasClearCollisionLine(current, candidate, this.realm)) break;
+      const pit = this.realms.getPitSurfaceBelowInRealm(candidate, this.realm);
+      if (pit) {
+        this.gameplayPosition.set(pit.x, pit.y + .97, pit.z);
+        this.collisionBody.position.copyFrom(this.gameplayPosition);
+        this.face(normalized);
+        return this.takeDamage(this.health, now);
+      }
+      const landing = this.realms.resolveEnemyLanding(candidate, this.realm, ENEMY_COLLISION_RADIUS);
+      if (!landing
+        || Math.abs(landing.playerPosition.y - current.y) > PLAYER_MAX_STEP_HEIGHT
+        || this.isMovementPositionBlocked(landing.playerPosition, this.id)) break;
+      this.gameplayPosition.copyFrom(landing.playerPosition);
+      this.collisionBody.position.copyFrom(landing.playerPosition);
+      this.face(normalized);
+      this.movingThisFrame = true;
+      remaining -= step;
+    }
+    return null;
+  }
+
   respawnAt(origin: Vector3) {
     if (this.disposed) return false;
     this.origin.copyFrom(origin);

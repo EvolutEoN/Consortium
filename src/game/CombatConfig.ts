@@ -17,6 +17,9 @@ export const ARC_SLASH_COOLDOWN_MS = 5_000;
 export const ARC_SLASH_RECOVERY_MS = 700;
 export const ARC_SLASH_VISUAL_MS = 420;
 export const ARC_SLASH_HEAL_PER_KILL = 2;
+// The travelling slash carries a deliberately strong impulse: 50% above the
+// original 1.5-unit tuning target.
+export const ARC_SLASH_KNOCKBACK_DISTANCE = 2.25;
 export const EASY_ARC_SLASH_ASSIST_CONE_DEGREES = 180;
 export const ARC_SLASH_TRAVEL_SPEED = 18;
 export const ARC_SLASH_TRAVEL_DURATION_MS = (21 / ARC_SLASH_TRAVEL_SPEED) * 1000 + 2_000;
@@ -28,6 +31,6 @@ export const PLAYER_HIT_FLASH_MS = 260;
 export const PLAYER_DEATH_RESPAWN_MS = 850;
 export const PLAYER_PIT_RESPAWN_MS = 2_000;
 export const EASY_PASSIVE_REGEN_PER_SECOND = .5;
-export const EASY_KILL_REGEN_PER_SECOND = .5;
+export const EASY_KILL_REGEN_PER_SECOND = 1;
 export const HARD_PASSIVE_REGEN_PER_SECOND = .25;
 export const EASY_KILL_REGEN_DURATION_MS = 5_000;

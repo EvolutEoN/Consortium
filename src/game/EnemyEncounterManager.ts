@@ -332,6 +332,7 @@ export class EnemyEncounterManager {
     current: Vector3,
     halfWidth: number,
     damage: number,
+    knockbackDistance: number,
     ignoredEnemyIds: ReadonlySet<string>,
     now: number,
   ): EnemyArcDamageResult {
@@ -342,13 +343,24 @@ export class EnemyEncounterManager {
     for (const enemy of this.getRealmEnemies(this.realms.realm)) {
       if (!enemy.isAlive || ignoredEnemyIds.has(enemy.id)) continue;
       if (planarDistanceToSegment(enemy.position, previous, current) > halfWidth) continue;
-      const result = enemy.takeDamage(damage, now);
-      if (!result) continue;
-      hits.push(result);
-      const encounter = this.requireEncounter(result.encounterId);
+      const damageResult = enemy.takeDamage(damage, now);
+      if (!damageResult) continue;
+      const encounter = this.requireEncounter(damageResult.encounterId);
       this.alertEncounter(encounter, now);
-      this.events.push({ type: "enemy-hit", hit: result });
-      if (result.killed) this.registerKill(encounter, result, now);
+      this.events.push({ type: "enemy-hit", hit: damageResult });
+      if (damageResult.killed) {
+        hits.push(damageResult);
+        this.registerKill(encounter, damageResult, now);
+        continue;
+      }
+      const knockbackResult = enemy.applyKnockback(current.subtract(previous), knockbackDistance, now);
+      if (knockbackResult) {
+        this.events.push({ type: "enemy-hit", hit: knockbackResult });
+        this.registerKill(encounter, knockbackResult, now);
+        hits.push(knockbackResult);
+      } else {
+        hits.push(damageResult);
+      }
     }
     return {
       hits,

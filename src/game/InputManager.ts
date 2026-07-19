@@ -244,14 +244,19 @@ export class InputManager {
     this.lastCommandAt = now;
     if (this.pointerIsOverUi()) return false;
 
-    const surfaceHit = this.scene.pick(this.scene.pointerX, this.scene.pointerY, (mesh) => {
+    const surfaceHits = this.scene.multiPick(this.scene.pointerX, this.scene.pointerY, (mesh) => {
       const metadata = mesh.metadata;
       const surface = metadata?.movementSurface;
       return mesh.isEnabled()
         && mesh.isVisible
         && metadata?.realm === this.realms.realm
         && (surface === "ground" || surface === "path" || surface === "pit" || surface === "plate");
-    });
+    }) ?? [];
+    // Imported ground can overlap the authored hole helper. Prefer the pit hit
+    // whenever the pointer intersects both so an intentional pit command is
+    // not silently replaced by the ground underneath it.
+    const surfaceHit = surfaceHits.find((hit) => hit.pickedMesh?.metadata?.movementSurface === "pit")
+      ?? surfaceHits[0];
     if (!surfaceHit?.hit || !surfaceHit.pickedPoint) return false;
 
     const target = surfaceHit.pickedPoint.clone();

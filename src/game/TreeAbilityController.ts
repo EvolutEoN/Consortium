@@ -22,6 +22,7 @@ export interface GuardianGate {
 export class TreeAbilityController {
   private scanRevealEndsAt = 0;
   private scanCooldownEndsAt = 0;
+  private scanCooldownDurationMs = SCAN_COOLDOWN_MS;
   private scanTreeId: string | null = null;
   private scanActivationCount = 0;
   private scanRejectedPressCount = 0;
@@ -107,7 +108,8 @@ export class TreeAbilityController {
     if (now < this.scanCooldownEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Paracausal Sight is recharging"); return; }
 
     this.scanRevealEndsAt = 0;
-    this.scanCooldownEndsAt = now + SCAN_COOLDOWN_MS;
+    this.scanCooldownDurationMs = SCAN_COOLDOWN_MS * .5;
+    this.scanCooldownEndsAt = now + this.scanCooldownDurationMs;
     this.scanTreeId = null;
     this.scanActivationCount += 1;
     this.startScanPulse(now);
@@ -308,7 +310,7 @@ export class TreeAbilityController {
         "1",
         scanMode,
         scanRemaining / 1000,
-        (scanMode === "active" ? SCAN_REVEAL_DURATION_MS : SCAN_COOLDOWN_MS) / 1000,
+        (scanMode === "active" ? SCAN_REVEAL_DURATION_MS : this.scanCooldownDurationMs) / 1000,
         null,
         {
           statusText: scanMode === "active" ? "REVEALING" : scanMode === "cooldown" ? "RECHARGING" : "READY",

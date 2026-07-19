@@ -111,17 +111,19 @@ body { margin: 0; overflow: hidden; }
 .debug.hidden { display: none; }
 .message { position: absolute; top: 278px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100vw - 36px)); padding: 8px 13px; border: 1px solid transparent; background: transparent; color: #dceaff; text-shadow: 0 2px 4px #000; font-size: 18px; text-align: center; opacity: 0; transition: opacity .2s, color .15s, border-color .15s, background .15s; }.message.visible { opacity: 1; }
 .message.recharging { border-color: #ff5267aa; background: #350911df; color: #ff8796; box-shadow: 0 0 22px #ff284b44; text-shadow: 0 1px 4px #190006; }
-.kill-streak { --streak-colour: #62dfff; position: absolute; z-index: 7; top: 78px; left: 50%; width: min(194px, calc(100vw - 40px)); padding: 7px 10px 8px; overflow: hidden; transform: translateX(-50%); border: 1px solid color-mix(in srgb, var(--streak-colour) 68%, #fff 12%); background: linear-gradient(150deg, #101b32ed, #080d18ed); box-shadow: 0 6px 20px #0008, inset 0 0 18px color-mix(in srgb, var(--streak-colour) 15%, transparent); color: #e9f7ff; transition: border-color .2s, box-shadow .2s; }
+.kill-streak { --streak-colour: #62dfff; position: absolute; z-index: 7; top: calc(min(43.7vh, 329px) + 139px); left: 18px; width: min(194px, calc(100vw - 36px)); padding: 7px 10px 8px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--streak-colour) 68%, #fff 12%); background: linear-gradient(150deg, #101b32ed, #080d18ed); box-shadow: 0 6px 20px #0008, inset 0 0 18px color-mix(in srgb, var(--streak-colour) 15%, transparent); color: #e9f7ff; transition: border-color .2s, box-shadow .2s; }
 .kill-streak.hidden { display: none; }
-.kill-streak[data-tier="0"] { --streak-colour: #78aeea; }
-.kill-streak[data-tier="1"], .kill-streak[data-tier="2"], .kill-streak[data-tier="3"] { --streak-colour: #3988ff; }
-.kill-streak[data-tier="4"], .kill-streak[data-tier="5"], .kill-streak[data-tier="6"] { --streak-colour: #35c9ff; }
-.kill-streak[data-tier="7"], .kill-streak[data-tier="8"], .kill-streak[data-tier="9"] { --streak-colour: #7eeaff; }
-.kill-streak[data-tier="10"] { --streak-colour: #d2f8ff; }
+.kill-streak[data-tier="0"] { --streak-colour: #8ea0bb; }
+.kill-streak[data-tier="1"], .kill-streak[data-tier="2"] { --streak-colour: #c78c55; }
+.kill-streak[data-tier="3"], .kill-streak[data-tier="4"] { --streak-colour: #d6a347; }
+.kill-streak[data-tier="5"], .kill-streak[data-tier="6"] { --streak-colour: #e0b93e; }
+.kill-streak[data-tier="7"], .kill-streak[data-tier="8"] { --streak-colour: #efca45; }
+.kill-streak[data-tier="9"] { --streak-colour: #f6d85a; }
+.kill-streak[data-tier="10"] { --streak-colour: #ffd76a; }
 .kill-streak-main { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 7px; }
-.kill-streak-main strong { color: #fff; font: 950 19px/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; text-shadow: 0 0 12px var(--streak-colour); }
-.kill-streak-main span { color: #dceaff; font: 900 10px/1 ui-monospace, monospace; letter-spacing: .1em; }
-.kill-streak-main .kill-streak-timer { color: #aebfd3; font-size: 8px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.kill-streak-main strong { color: var(--streak-colour); font: 950 19px/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; text-shadow: 0 0 12px var(--streak-colour); }
+.kill-streak-main span { color: color-mix(in srgb, var(--streak-colour) 68%, #fff 32%); font: 900 10px/1 ui-monospace, monospace; letter-spacing: .1em; }
+.kill-streak-main .kill-streak-timer { color: color-mix(in srgb, var(--streak-colour) 58%, #b8c1ce 42%); font-size: 8px; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .kill-streak-track { height: 3px; margin-top: 6px; overflow: hidden; background: #03070dcc; }
 .kill-streak-fill { display: block; width: 100%; height: 100%; background: var(--streak-colour); box-shadow: 0 0 12px var(--streak-colour); transition: width .1s linear; }
 .kill-callout { position: absolute; z-index: 8; top: 126px; left: 50%; width: min(720px, calc(100vw - 36px)); transform: translateX(-50%); color: #dff8ff; text-align: center; pointer-events: none; }

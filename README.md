@@ -31,10 +31,10 @@ npm run build
 | `F` | Shift Realm at a valid Split Plate |
 | `1` | Scan a nearby Ancient Tree in the Torn Realm after its guardians are defeated |
 | `2` | Activate Cleanse Charge |
-| `Q` | Arc Slash: launch a travelling slash for about 3.2 seconds; each kill restores 1 health; 5-second cooldown |
+| `Q` | Arc Slash: launch a wide travelling slash; each kill restores 2 health and struck enemies are knocked back; 5-second Main Realm cooldown |
 | `W` | Press once to Blink directly toward the current cursor; hover the W card to preview range; all visibility, collision, pit, and safe-landing restrictions still apply |
-| Hold `E` | Time Shift, rewinding the player's recent position |
-| `R` | Chain Execution: select a highlighted reachable enemy, charge to the first target, then blink-chain up to 10 kills; each kill restores 4 health; 45-second cooldown |
+| `E` | Instantly Time Shift to the safe position and health state from up to five seconds ago; the recovered health fills gradually and the player is invulnerable during the rewind |
+| `R` | Chain Execution: automatically acquire a random reachable enemy in range, then blink-chain up to 10 kills; each kill restores 4 health; no target does not consume the ability |
 | `` ` `` | Toggle debug overlay |
 
 ## Current gameplay
@@ -44,8 +44,9 @@ npm run build
 - Fight ambient enemy groups placed by authored GLB Spawn Zones in both realms. Each zone uses its named melee/ranged composition and independently restores its full group 3 minutes after every member is defeated.
 - Every uncleansed Ancient Tree has a dedicated Torn Realm group of five guardians: three melee and two ranged. Scan remains locked until all five are defeated, clearing the group restores the active Torn Realm timer to 60 seconds, and the full group returns on a later Torn entry until its tree is cleansed.
 - Shift between the Main and Torn realms at valid Split Plates. Realm state, enemy encounters, guardian clearance, and crystal progress persist across shifts.
+- Torn Realm is a high-risk power state: cooldowns started there are 50% shorter, including the return shift, while all damage received by the player is doubled.
 - Scan a cleared tree in the Torn Realm to reveal its active crystal pattern, then return to the Main Realm, activate Cleanse Charge, and break the valid crystals. Cleansing all five Ancient Trees activates the exit.
-- Enemy attacks use one player-health and death pipeline. Easy death respawns with progression preserved, Hard death resets the run, and entering an authored pit triggers the same lethal-death outcome rather than returning to the latest safe position.
+- Enemy attacks use one player-health and death pipeline. Easy death respawns with progression preserved, Hard death resets the run, and entering an authored pit triggers the same lethal-death outcome rather than returning to the latest safe position. Arc Slash can also knock enemies into pits for authoritative kills.
 - Persistent fog-of-war exploration and discovered minimap markers track progress through the forest, while Spawn, Split, and Exit Plates, camera obstruction handling, realm collapse, and level completion remain active parts of the loop.
 
 ## Project layout

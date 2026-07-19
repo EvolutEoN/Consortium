@@ -273,6 +273,20 @@ export class RealmManager {
     return this.withRealmSurfaceQueries(realm, () => this.pickSurfaceBelow(position, realm));
   }
 
+  getPitSurfaceBelowInRealm(position: Vector3, realm: RealmName): Vector3 | null {
+    const origin = new Vector3(position.x, Math.max(position.y + 80, 80), position.z);
+    const ray = new Ray(origin, Vector3.Down(), 280);
+    let nearestPoint: Vector3 | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const mesh of this.level.realms[realm].pitMeshes) {
+      const hit = ray.intersectsMesh(mesh, false);
+      if (!hit.hit || !hit.pickedPoint || hit.distance >= nearestDistance) continue;
+      nearestPoint = hit.pickedPoint.clone();
+      nearestDistance = hit.distance;
+    }
+    return nearestPoint;
+  }
+
   private pickSurfaceBelow(position: Vector3, realm: RealmName): SurfaceHit | null {
     const origin = new Vector3(position.x, Math.max(position.y + 80, 80), position.z);
     const ray = new Ray(origin, Vector3.Down(), 280);
@@ -419,7 +433,7 @@ export class RealmManager {
     if (this.disposed || token !== this.transitionToken) return false;
     const completedAt = performance.now();
     this.transitioning = false;
-    this.shiftCooldownEndsAt = completedAt + SPLIT_PLATE_COOLDOWN_MS;
+    this.shiftCooldownEndsAt = completedAt + SPLIT_PLATE_COOLDOWN_MS * (this.active === "TORN" ? .5 : 1);
     this.successfulShiftCount += 1;
     if (this.active === "TORN") {
       this.tornRealmEndsAt = completedAt + TORN_REALM_DURATION_MS;

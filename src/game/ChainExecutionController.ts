@@ -27,6 +27,7 @@ export class ChainExecutionController {
   private state: ChainState = "IDLE";
   private ready = false;
   private cooldownEndsAt = 0;
+  private cooldownDurationSeconds = CHAIN_EXECUTION_COOLDOWN_SECONDS;
   private token = "";
   private target: EnemyController | null = null;
   private targetLanding: Vector3 | null = null;
@@ -228,7 +229,8 @@ export class ChainExecutionController {
     this.targetLanding = null;
     this.blinkChainImpactAt = 0;
     this.state = "IDLE";
-    this.cooldownEndsAt = now + CHAIN_EXECUTION_COOLDOWN_SECONDS * 1000;
+    this.cooldownDurationSeconds = CHAIN_EXECUTION_COOLDOWN_SECONDS * (this.realms.realm === "TORN" ? .5 : 1);
+    this.cooldownEndsAt = now + this.cooldownDurationSeconds * 1000;
     this.uses += 1;
     this.player.setAbilityLocked(false);
     this.player.setExecutionVisual(false);
@@ -292,7 +294,7 @@ export class ChainExecutionController {
     if (this.state === "CHARGING" || this.state === "CHAINING") {
       this.ui.setAbilityHud("R", "active", 0, 0, null, { statusText: "CHARGING", durationText: `${this.killed}/${CHAIN_EXECUTION_MAX_KILLS}` });
     } else if (cooldown > 0) {
-      this.ui.setAbilityHud("R", "cooldown", cooldown, CHAIN_EXECUTION_COOLDOWN_SECONDS, null, { statusText: "RECHARGING" });
+      this.ui.setAbilityHud("R", "cooldown", cooldown, this.cooldownDurationSeconds, null, { statusText: "RECHARGING" });
     } else {
       this.ui.setAbilityHud("R", "ready", 0, 0, null, { statusText: "READY" });
     }

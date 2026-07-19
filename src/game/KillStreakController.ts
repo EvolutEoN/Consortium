@@ -1,7 +1,7 @@
 import type { PlayerController } from "./PlayerController";
 import type { UIManager } from "./UIManager";
 
-const KILL_STREAK_TIMEOUT_MS = 30_000;
+const KILL_STREAK_TIMEOUT_MS = 15_000;
 const KILLS_PER_VISUAL_TIER = 5;
 const MAX_VISUAL_TIER = 10;
 
@@ -28,7 +28,7 @@ export class KillStreakController {
     this.callout = calloutForKills(this.kills);
     this.visualTier = Math.min(MAX_VISUAL_TIER, Math.floor(this.kills / KILLS_PER_VISUAL_TIER));
     this.player.setKillStreakTier(this.visualTier, now);
-    this.ui.setKillStreak(this.kills, KILL_STREAK_TIMEOUT_MS, this.visualTier, this.callout, true);
+    this.ui.setKillStreak(this.kills, KILL_STREAK_TIMEOUT_MS, KILL_STREAK_TIMEOUT_MS, this.visualTier, this.callout, true);
     return true;
   }
 
@@ -39,7 +39,7 @@ export class KillStreakController {
       this.reset(now);
       return;
     }
-    this.ui.setKillStreak(this.kills, remaining, this.visualTier, this.callout, false);
+    this.ui.setKillStreak(this.kills, remaining, KILL_STREAK_TIMEOUT_MS, this.visualTier, this.callout, false);
   }
 
   reset(now = performance.now()) {

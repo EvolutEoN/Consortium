@@ -195,15 +195,16 @@ export class UIManager {
     this.healthFill.style.boxShadow = `0 0 14px hsl(${hue} 88% 52% / .66)`;
     this.healthVignette.style.setProperty("--health-danger-opacity", danger.toFixed(3));
   }
-  setKillStreak(kills: number, remainingMs: number, visualTier: number, callout: string, burst: boolean) {
+  setKillStreak(kills: number, remainingMs: number, maximumMs: number, visualTier: number, callout: string, burst: boolean) {
     const safeKills = Math.max(1, Math.floor(kills));
-    const safeRemaining = Math.max(0, Math.min(30_000, remainingMs));
+    const safeMaximum = Math.max(1, maximumMs);
+    const safeRemaining = Math.max(0, Math.min(safeMaximum, remainingMs));
     const safeTier = Math.max(0, Math.min(10, Math.floor(visualTier)));
     this.killStreak.classList.remove("hidden");
     this.killStreak.dataset.tier = String(safeTier);
     this.killStreakCount.textContent = String(safeKills);
     this.killStreakTimer.textContent = `${(safeRemaining / 1000).toFixed(1)}s`;
-    this.killStreakFill.style.width = `${safeRemaining / 30_000 * 100}%`;
+    this.killStreakFill.style.width = `${safeRemaining / safeMaximum * 100}%`;
     if (!burst) return;
     window.clearTimeout(this.killStreakBurstTimer);
     this.killCalloutText.textContent = callout;
