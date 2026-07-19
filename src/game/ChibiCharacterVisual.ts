@@ -20,6 +20,9 @@ export type ChibiCharacterVisualOptions = {
   weaponType: ChibiWeaponType;
   scale?: number;
   renderingGroupId?: number;
+  headDiameter?: number;
+  bobMultiplier?: number;
+  weaponRestRotation?: Vector3;
 };
 
 type MaterialBase = {
@@ -43,6 +46,8 @@ export class ChibiCharacterVisual {
   private readonly rightLeg: TransformNode;
   private readonly weapon: TransformNode;
   private readonly baseScale: number;
+  private readonly bobMultiplier: number;
+  private readonly weaponRestRotation: Vector3;
   private readonly ownedMaterials = new Set<StandardMaterial>();
   private readonly materialBases = new Map<StandardMaterial, MaterialBase>();
   private walkBlend = 0;
@@ -63,6 +68,8 @@ export class ChibiCharacterVisual {
     const weaponColour = options.weaponColor?.clone() ?? Color3.Lerp(options.bodyColor, Color3.White(), .66);
 
     this.baseScale = options.scale ?? 1;
+    this.bobMultiplier = options.bobMultiplier ?? 1;
+    this.weaponRestRotation = options.weaponRestRotation?.clone() ?? new Vector3(0, 0, -.18);
     this.root = new TransformNode(`${prefix}-visual-root`, scene);
     this.root.parent = options.parent;
     this.root.scaling.setAll(this.baseScale);
@@ -74,8 +81,10 @@ export class ChibiCharacterVisual {
     const accentMaterial = this.createMaterial(scene, `${prefix}-accent-material`, accent, accent.scale(.25));
     const weaponMaterial = this.createMaterial(scene, `${prefix}-weapon-material`, weaponColour, weaponColour.scale(.35));
 
-    // The .76 head is ~42% of the complete ~1.8-unit silhouette.
-    const head = MeshBuilder.CreateSphere(`${prefix}-head`, { diameter: .76, segments: 16 }, scene);
+    const head = MeshBuilder.CreateSphere(`${prefix}-head`, {
+      diameter: options.headDiameter ?? .76,
+      segments: 16,
+    }, scene);
     head.parent = this.upperBody;
     head.position.y = .53;
     head.material = bodyMaterial;
@@ -106,7 +115,7 @@ export class ChibiCharacterVisual {
     this.weapon = new TransformNode(`${prefix}-${options.weaponType}-root`, scene);
     this.weapon.parent = this.rightArm;
     this.weapon.position.set(0, -.43, .015);
-    this.weapon.rotation.z = -.18;
+    this.weapon.rotation.copyFrom(this.weaponRestRotation);
     if (options.weaponType === "staff") {
       this.createStaff(scene, prefix, this.weapon, accentMaterial, weaponMaterial, renderingGroupId);
     } else {
@@ -125,7 +134,10 @@ export class ChibiCharacterVisual {
     const gait = Math.sin(now * .012) * .58 * this.walkBlend;
     const idleWeight = 1 - this.walkBlend;
     const breath = Math.sin(now * .0032);
-    this.root.position.y = breath * .018 * idleWeight + Math.abs(Math.sin(now * .012)) * .025 * this.walkBlend;
+    this.root.position.y = (
+      breath * .018 * idleWeight
+      + Math.abs(Math.sin(now * .012)) * .025 * this.walkBlend
+    ) * this.bobMultiplier;
     this.torso.scaling.y = 1 + breath * .018 * idleWeight;
     this.leftLeg.rotation.x = gait;
     this.rightLeg.rotation.x = -gait;
@@ -135,8 +147,7 @@ export class ChibiCharacterVisual {
     this.rightArm.rotation.z = -.04;
     this.upperBody.rotation.y = 0;
     this.upperBody.rotation.z = Math.sin(now * .024) * .014 * this.walkBlend + this.abilityLean;
-    this.weapon.rotation.x = 0;
-    this.weapon.rotation.z = -.18;
+    this.weapon.rotation.copyFrom(this.weaponRestRotation);
 
     if (this.attackKind && now < this.attackEndsAt) {
       const duration = Math.max(1, this.attackEndsAt - this.attackStartsAt);
@@ -147,8 +158,9 @@ export class ChibiCharacterVisual {
       this.rightArm.rotation.x -= envelope * 1.16 * strength;
       this.rightArm.rotation.z -= envelope * .98 * strength;
       this.upperBody.rotation.y = crossSweep * .62 * strength;
-      this.weapon.rotation.x = envelope * .3 * strength;
-      this.weapon.rotation.z = -.18 - envelope * .36 * strength;
+      this.weapon.rotation.x = this.weaponRestRotation.x + envelope * .3 * strength;
+      this.weapon.rotation.y = this.weaponRestRotation.y;
+      this.weapon.rotation.z = this.weaponRestRotation.z - envelope * .36 * strength;
     } else if (this.attackKind) {
       this.attackKind = null;
       this.attackStartsAt = 0;
@@ -206,7 +218,7 @@ export class ChibiCharacterVisual {
     this.rightArm.rotation.setAll(0);
     this.leftLeg.rotation.setAll(0);
     this.rightLeg.rotation.setAll(0);
-    this.weapon.rotation.set(0, 0, -.18);
+    this.weapon.rotation.copyFrom(this.weaponRestRotation);
     this.applyTint(now);
   }
 

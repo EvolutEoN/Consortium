@@ -11,6 +11,7 @@ import { ChibiCharacterVisual } from "./ChibiCharacterVisual";
 import type { DifficultySettings } from "./DifficultyConfig";
 import {
   ENEMY_BASE_CONFIG,
+  ENEMY_COLLISION_RADIUS,
   ENEMY_DEATH_VISUAL_MS,
   ENEMY_RETURN_TOLERANCE,
   enemyMaximumHealth,
@@ -78,7 +79,7 @@ type OwnedMaterial = {
 };
 
 const HEALTHY_COLOUR = Color3.FromHexString("#68E89A");
-const DAMAGED_COLOUR = Color3.FromHexString("#F05E67");
+const EMPTY_PIP_COLOUR = Color3.FromHexString("#4A2730");
 const HEALTH_BACK_COLOUR = Color3.FromHexString("#17151D");
 const MELEE_BODY_COLOUR = Color3.FromHexString("#B84555");
 const MELEE_ACCENT_COLOUR = Color3.FromHexString("#6A1F2C");
@@ -101,7 +102,10 @@ export class EnemyController {
   private readonly visual: ChibiCharacterVisual;
   private readonly collisionBody: Mesh;
   private readonly collisionMaterial: StandardMaterial;
-  private readonly healthFill: Mesh;
+  private readonly healthBack: Mesh;
+  private readonly healthPips: Mesh[] = [];
+  private readonly filledPipMaterial: StandardMaterial;
+  private readonly emptyPipMaterial: StandardMaterial;
   private readonly healthBarRoot: TransformNode;
   private readonly executionRing: Mesh;
   private readonly executionRingMaterial: StandardMaterial;
@@ -161,7 +165,7 @@ export class EnemyController {
 
     this.collisionBody = MeshBuilder.CreateCapsule(`enemy-${this.id}-collision`, {
       height: 1.8,
-      radius: .43,
+      radius: ENEMY_COLLISION_RADIUS,
       tessellation: 7,
       subdivisions: 1,
     }, scene);
@@ -169,7 +173,7 @@ export class EnemyController {
     this.collisionBody.position.copyFrom(this.origin);
     this.collisionBody.isPickable = false;
     this.collisionBody.checkCollisions = true;
-    this.collisionBody.ellipsoid.set(.42, .9, .42);
+    this.collisionBody.ellipsoid.set(ENEMY_COLLISION_RADIUS - .01, .9, ENEMY_COLLISION_RADIUS - .01);
     this.collisionBody.ellipsoidOffset.set(0, 0, 0);
     this.collisionMaterial = new StandardMaterial(`enemy-${this.id}-collision-material`, scene);
     this.collisionMaterial.alpha = 0;
@@ -192,34 +196,41 @@ export class EnemyController {
     this.healthBarRoot = new TransformNode(`enemy-${this.id}-health-bar`, scene);
     this.healthBarRoot.parent = this.collisionBody;
     this.healthBarRoot.position.y = 1.34;
-    const healthBack = MeshBuilder.CreatePlane(`enemy-${this.id}-health-back`, {
-      width: 1.18,
-      height: .13,
+    this.healthBarRoot.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    this.healthBack = MeshBuilder.CreatePlane(`enemy-${this.id}-health-back`, {
+      width: this.maximumHealth * .23 + .16,
+      height: .28,
       sideOrientation: Mesh.DOUBLESIDE,
     }, scene);
-    healthBack.parent = this.healthBarRoot;
-    healthBack.billboardMode = Mesh.BILLBOARDMODE_ALL;
-    healthBack.material = this.createMaterial(
+    this.healthBack.parent = this.healthBarRoot;
+    this.healthBack.material = this.createMaterial(
       `enemy-${this.id}-health-back-material`,
       HEALTH_BACK_COLOUR,
       HEALTH_BACK_COLOUR.scale(.12),
     ).material;
-    this.configureVisualMesh(healthBack, "health-back");
-
-    this.healthFill = MeshBuilder.CreatePlane(`enemy-${this.id}-health-fill`, {
-      width: 1.08,
-      height: .075,
-      sideOrientation: Mesh.DOUBLESIDE,
-    }, scene);
-    this.healthFill.parent = this.healthBarRoot;
-    this.healthFill.position.z = -.012;
-    this.healthFill.billboardMode = Mesh.BILLBOARDMODE_ALL;
-    this.healthFill.material = this.createMaterial(
-      `enemy-${this.id}-health-fill-material`,
+    this.configureVisualMesh(this.healthBack, "health-back");
+    this.filledPipMaterial = this.createMaterial(
+      `enemy-${this.id}-health-pip-filled-material`,
       HEALTHY_COLOUR,
-      HEALTHY_COLOUR.scale(.45),
+      HEALTHY_COLOUR.scale(.65),
     ).material;
-    this.configureVisualMesh(this.healthFill, "health-fill");
+    this.emptyPipMaterial = this.createMaterial(
+      `enemy-${this.id}-health-pip-empty-material`,
+      EMPTY_PIP_COLOUR,
+      EMPTY_PIP_COLOUR.scale(.16),
+    ).material;
+    const pipOffset = (this.maximumHealth - 1) * .11;
+    for (let index = 0; index < this.maximumHealth; index += 1) {
+      const pip = MeshBuilder.CreateSphere(`enemy-${this.id}-health-pip-${index + 1}`, {
+        diameter: .18,
+        segments: 8,
+      }, scene);
+      pip.parent = this.healthBarRoot;
+      pip.position.set(index * .22 - pipOffset, 0, -.018);
+      pip.material = this.filledPipMaterial;
+      this.configureVisualMesh(pip, "health-pip");
+      this.healthPips.push(pip);
+    }
     this.executionRing = MeshBuilder.CreateTorus(`enemy-${this.id}-execution-ring`, {
       diameter: 1.42,
       thickness: .055,
@@ -236,7 +247,7 @@ export class EnemyController {
     this.executionRingMaterial.emissiveColor = Color3.FromHexString("#F2C15E");
     this.executionRingMaterial.alpha = .92;
     this.executionRing.material = this.executionRingMaterial;
-    this.updateHealthBar();
+    this.updateHealthPips();
   }
 
   get isAlive() { return this.alive; }
@@ -268,11 +279,14 @@ export class EnemyController {
   }
 
   detectsPlayer(playerPosition: Vector3) {
-    return this.alive && planarDistanceSquared(this.position, playerPosition) <= this.aggressionRadius ** 2;
+    return this.alive
+      && planarDistanceSquared(this.position, playerPosition) <= this.aggressionRadius ** 2
+      && this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm);
   }
 
   isWithinDisengagement(playerPosition: Vector3) {
-    return this.alive && planarDistanceSquared(this.position, playerPosition) <= this.disengagementRadius ** 2;
+    return this.alive
+      && planarDistanceSquared(this.position, playerPosition) <= this.disengagementRadius ** 2;
   }
 
   update(
@@ -303,7 +317,7 @@ export class EnemyController {
     this.visual.playHit(now);
     const killed = this.health <= 0;
     if (killed) this.beginDeath(now);
-    this.updateHealthBar();
+    this.updateHealthPips();
     return {
       enemyId: this.id,
       enemyType: this.type,
@@ -328,7 +342,47 @@ export class EnemyController {
     this.visual.resetPose();
     this.visual.setEnabled(true);
     this.restoreMaterialState();
-    this.updateHealthBar();
+    this.updateHealthPips();
+  }
+
+  respawnAt(origin: Vector3) {
+    if (this.disposed) return false;
+    this.origin.copyFrom(origin);
+    this.root.setEnabled(true);
+    this.collisionBody.position.copyFrom(this.origin);
+    this.collisionBody.rotation.setAll(0);
+    this.collisionBody.checkCollisions = true;
+    this.health = this.maximumHealth;
+    this.alive = true;
+    this.dying = false;
+    this.deathStartedAt = 0;
+    this.deathEndsAt = 0;
+    this.nextAttackAt = 0;
+    this.reservationToken = null;
+    this.movingThisFrame = false;
+    this.setExecutionTargetable(false);
+    this.visual.resetPose();
+    this.visual.setEnabled(true);
+    this.restoreMaterialState();
+    this.updateHealthPips();
+    return true;
+  }
+
+  /**
+   * Repairs an authored placement without changing combat lifecycle state.
+   * Dead enemies keep their new origin for the encounter's normal respawn;
+   * living enemies are relocated only when the manager has found an invalid
+   * environmental position and elected to repair the group together.
+   */
+  repairPlacement(origin: Vector3, relocateLivingEnemy: boolean) {
+    if (this.disposed) return false;
+    this.origin.copyFrom(origin);
+    if (!relocateLivingEnemy || !this.alive) return true;
+    this.root.setEnabled(true);
+    this.collisionBody.position.copyFrom(origin);
+    this.collisionBody.checkCollisions = true;
+    this.movingThisFrame = false;
+    return true;
   }
 
   stopCombat() {
@@ -346,6 +400,10 @@ export class EnemyController {
     if (this.disposed) return;
     this.disposed = true;
     this.visual.dispose();
+    for (const pip of this.healthPips) pip.dispose(false, false);
+    this.healthPips.length = 0;
+    this.healthBack.dispose(false, false);
+    this.healthBarRoot.dispose(false);
     this.executionRing.dispose(false, false);
     this.executionRingMaterial.dispose(false, false);
     this.root.dispose(false);
@@ -367,7 +425,8 @@ export class EnemyController {
       this.tryMove(direction, this.moveSpeed, deltaSeconds);
       return;
     }
-    if (now < this.nextAttackAt || player.isDead) return;
+    if (now < this.nextAttackAt || player.isDead
+      || !this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) return;
     this.nextAttackAt = now + this.attackCooldownMs;
     player.applyDamage(this.outgoingDamage, this.damageSource("ENEMY_MELEE"), now);
     this.visual.playAttack("basic", now);
@@ -387,7 +446,8 @@ export class EnemyController {
       this.tryMove(direction.scale(-1), this.moveSpeed, deltaSeconds);
     }
 
-    if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt) return null;
+    if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt
+      || !this.realms.hasClearCollisionLine(this.position, playerPosition, this.realm)) return null;
     this.nextAttackAt = now + this.attackCooldownMs;
     this.visual.playAttack("basic", now);
     return {
@@ -417,10 +477,25 @@ export class EnemyController {
     for (const angle of steeringAngles) {
       const steered = rotatePlanar(normalized, angle);
       const candidate = current.add(steered.scale(distance));
-      const landing = this.realms.resolveEnemyLanding(candidate, this.realm);
-      if (!landing) continue;
-      this.collisionBody.position.copyFrom(landing.playerPosition);
-      this.movingThisFrame = true;
+      const landing = this.realms.resolveEnemyLanding(candidate, this.realm, ENEMY_COLLISION_RADIUS);
+      if (!landing || this.realms.isBlockerOccupied(candidate, this.realm, ENEMY_COLLISION_RADIUS)) continue;
+      const before = this.collisionBody.position.clone();
+      this.collisionBody.moveWithCollisions(new Vector3(
+        steered.x * distance,
+        0,
+        steered.z * distance,
+      ));
+      const resolvedPosition = this.position;
+      const resolvedLanding = this.realms.resolveEnemyLanding(resolvedPosition, this.realm, ENEMY_COLLISION_RADIUS);
+      const moved = planarDistance(current, resolvedPosition);
+      if (!resolvedLanding
+        || this.realms.isBlockerOccupied(resolvedPosition, this.realm, ENEMY_COLLISION_RADIUS)
+        || moved < Math.min(.008, distance * .2)) {
+        this.collisionBody.position.copyFrom(before);
+        continue;
+      }
+      this.collisionBody.position.y = resolvedLanding.playerPosition.y;
+      this.movingThisFrame = moved > .001;
       return true;
     }
     return false;
@@ -460,16 +535,12 @@ export class EnemyController {
     this.visual.update(now, deltaSeconds, this.movingThisFrame);
   }
 
-  private updateHealthBar() {
-    const ratio = Math.max(0, Math.min(1, this.health / Math.max(1, this.maximumHealth)));
-    this.healthFill.scaling.x = Math.max(.001, ratio);
-    this.healthFill.position.x = (ratio - 1) * .54;
-    const material = this.healthFill.material;
-    if (material instanceof StandardMaterial) {
-      const colour = Color3.Lerp(DAMAGED_COLOUR, HEALTHY_COLOUR, ratio);
-      material.diffuseColor.copyFrom(colour);
-      material.emissiveColor.copyFrom(colour.scale(.45));
+  private updateHealthPips() {
+    const filled = Math.max(0, Math.min(this.maximumHealth, Math.ceil(this.health)));
+    for (let index = 0; index < this.healthPips.length; index += 1) {
+      this.healthPips[index].material = index < filled ? this.filledPipMaterial : this.emptyPipMaterial;
     }
+    this.healthBarRoot.setEnabled(this.alive && !this.dying);
   }
 
   private createMaterial(

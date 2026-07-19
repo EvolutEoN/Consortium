@@ -1,4 +1,4 @@
-import { Color3, Mesh } from "@babylonjs/core";
+import { Color3, Mesh, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import {
   ChibiCharacterVisual,
@@ -30,6 +30,9 @@ export class PlayerVisualController {
       weaponType: "sword",
       scale: 1,
       renderingGroupId: 2,
+      headDiameter: .549,
+      bobMultiplier: .75,
+      weaponRestRotation: new Vector3(-Math.PI / 2, 0, -.08),
     });
   }
 

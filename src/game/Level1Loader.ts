@@ -18,8 +18,8 @@ import { PLAYER_MAX_STEP_HEIGHT } from "./MovementConfig";
 
 export const LEVEL1_MAIN_ASSET_PATH = "/assets/levels/level1/level1_main_realm.glb";
 export const LEVEL1_TORN_ASSET_PATH = "/assets/levels/level1/level1_torn_realm.glb";
-export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-19-spawn-exit-plates-r1";
-export const LEVEL1_TORN_ASSET_REVISION = "2026-07-19-authored-tree-heights-r3";
+export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-r1";
+export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-r1";
 export const LEVEL1_MAIN_ASSET_URL = `${LEVEL1_MAIN_ASSET_PATH}?revision=${LEVEL1_MAIN_ASSET_REVISION}`;
 export const LEVEL1_TORN_ASSET_URL = `${LEVEL1_TORN_ASSET_PATH}?revision=${LEVEL1_TORN_ASSET_REVISION}`;
 // Backwards-compatible aggregate diagnostics used by the runtime log.
@@ -34,6 +34,10 @@ export const MAIN_REALM_SMALL_TREE_HEIGHT_MULTIPLIER = 1;
 
 const ANCIENT_TREE_BODY_NAME = /^anc(?:ient|eint)[_\s-]*tree[_\s-]*\d+$/i;
 const ANCIENT_CRYSTAL_NAME = /anc(?:ient|eint)[_\s-]*tree[_\s-]*(\d+).*crystal[_\s-]*(\d+)/i;
+const COMPOSITE_ENEMY_ZONE_NAME = /^spawn_(\d+)_ranged_(\d+)_(?:melee|meele)_(\d+)(?:\.(\d+))?$/i;
+const SIMPLE_ENEMY_ZONE_NAME = /^spawn[\s_-]*([1-5])(?:[\s_-]+(\d+)|\.(\d+))?$/i;
+const TREE_GUARD_ZONE_NAME = /^spawn[\s_-]*5[\s_-]*tree[\s_-]*guards?[\s_-]*\d+(?:\.\d+)?$/i;
+const FOOTPRINT_GRID_SIZE = 4;
 export const LEVEL1_REQUIRED_NAMES = [
   "GEO_Main_Ground",
   "NAV_Main_Path",
@@ -85,7 +89,9 @@ export type ImportedRealm = {
   pathMeshes: AbstractMesh[];
   pitMeshes: AbstractMesh[];
   blockerMeshes: AbstractMesh[];
+  blockerFootprints: CachedPlanarFootprint[];
   plateCollisionMeshes: AbstractMesh[];
+  enemySpawnZones: EnemySpawnZone[];
   splitPlates: PlatePlacement[];
   spawnPlate: PlatePlacement | null;
   exitPlate: PlatePlacement | null;
@@ -95,6 +101,44 @@ export type ImportedRealm = {
 export type WorldBounds = {
   min: Vector3;
   max: Vector3;
+};
+
+export type PlanarFootprintTriangle = {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  cx: number;
+  cz: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+};
+
+/** Cached transformed geometry with a coarse grid used only as a broad phase. */
+export type CachedPlanarFootprint = {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  cellSize: number;
+  triangles: readonly PlanarFootprintTriangle[];
+  cells: ReadonlyMap<string, readonly number[]>;
+};
+
+export type EnemySpawnZone = {
+  /** Unique, stable ID derived from the authored counts, index, and exporter suffix. */
+  id: string;
+  zoneIndex: string;
+  realm: RealmName;
+  sourceName: string;
+  rangedCount: number;
+  meleeCount: number;
+  centre: Vector3;
+  bounds: WorldBounds;
+  worldTransform: Matrix;
+  footprint: CachedPlanarFootprint;
 };
 
 export type MarkerAlignmentDiagnostic = {
@@ -439,10 +483,12 @@ export class Level1Loader {
       );
     }
     const ancientSources = detectAncientTreeSources(importedNodes, realm);
+    const enemySpawnZones = extractEnemySpawnZones(importedNodes, realm);
     console.info(`Level 1 ${realm} GLB loaded`, {
       asset: assetUrl,
       lowPolyAncientTreeBodies: ancientSources.length,
       crystalMeshes: countCrystalMeshesBySource(ancientSources),
+      enemySpawnZones: enemySpawnZones.length,
     });
     for (const mesh of result.meshes) if (mesh.material) this.importedSourceMaterials.add(mesh.material);
 
@@ -474,6 +520,9 @@ export class Level1Loader {
       mesh.isPickable = false;
       mesh.checkCollisions = true;
     }
+    const blockerFootprints = blockerMeshes.length
+      ? [createCachedPlanarFootprint(blockerMeshes, `${realm} forest blocker`)]
+      : [];
 
     const visualPlateNodes = names.split.map((name) => requireExact(exactNodes, name));
     const collisionNodes = importedNodes.filter((candidate): candidate is AbstractMesh => candidate instanceof AbstractMesh
@@ -554,7 +603,9 @@ export class Level1Loader {
       pathMeshes,
       pitMeshes,
       blockerMeshes,
+      blockerFootprints,
       plateCollisionMeshes,
+      enemySpawnZones,
       splitPlates,
       spawnPlate: spawnPlate?.placement ?? null,
       exitPlate: exitPlate?.placement ?? null,
@@ -718,11 +769,12 @@ export class Level1Loader {
       treeName,
       authoredObject: "ancientTree",
     };
-    // Camera occlusion uses Babylon ray picking with an explicit metadata
-    // filter. Keep the body pickable for that system; movement and crystal
-    // interaction use their own filtered pick predicates.
+    // The authored body is both the movement collider and the pickable camera
+    // occluder. Crystals stay collision-free and fade with the same tree group.
     source.body.isPickable = true;
-    source.body.checkCollisions = false;
+    source.body.checkCollisions = true;
+    source.body.refreshBoundingInfo(false, false);
+    source.body.computeWorldMatrix(true);
     for (const meshes of source.crystals.values()) {
       for (const mesh of meshes) {
         mesh.metadata = {
@@ -732,6 +784,8 @@ export class Level1Loader {
           authoredObject: "ancientTreeCrystal",
         };
         mesh.checkCollisions = false;
+        mesh.refreshBoundingInfo(false, false);
+        mesh.computeWorldMatrix(true);
       }
     }
     const scaledBase = new Vector3(basePosition.x, basePosition.y, basePosition.z);
@@ -991,6 +1045,284 @@ function requireUniqueGeometryNode(nodes: Node[], name: string, realm: RealmName
     throw new Error(`${realm} Realm import validation failed: expected exactly one geometry node ${name}, found ${matches.length}.`);
   }
   return matches[0];
+}
+
+function extractEnemySpawnZones(nodes: Node[], realm: RealmName): EnemySpawnZone[] {
+  const zones: EnemySpawnZone[] = [];
+  for (const node of nodes) {
+    if (!(node instanceof AbstractMesh) || node.getTotalVertices() <= 0) continue;
+    const composite = node.name.match(COMPOSITE_ENEMY_ZONE_NAME);
+    const simple = composite ? null : node.name.match(SIMPLE_ENEMY_ZONE_NAME);
+    if (!composite && !simple) {
+      if (TREE_GUARD_ZONE_NAME.test(node.name)) hideHelperGeometry(node, realm, "guardianSpawnZone");
+      continue;
+    }
+
+    let rangedCount: number;
+    let meleeCount: number;
+    let zoneIndex: string;
+    let exporterSuffix: string | undefined;
+    if (composite) {
+      rangedCount = Number(composite[1]);
+      meleeCount = Number(composite[2]);
+      zoneIndex = composite[3];
+      exporterSuffix = composite[4];
+    } else {
+      const groupSize = Number(simple![1]);
+      rangedCount = groupSize >= 4 ? groupSize - 3 : 0;
+      meleeCount = Math.min(3, groupSize);
+      zoneIndex = simple![2] ?? simple![3] ?? "base";
+      exporterSuffix = undefined;
+    }
+    if (rangedCount + meleeCount <= 0) continue;
+
+    const meshes = meshesForNode(node).filter((mesh) => mesh.getTotalVertices() > 0);
+    const footprint = createCachedPlanarFootprint(meshes, `${realm} enemy Spawn Zone ${node.name}`);
+    const bounds = hierarchyBounds(node);
+    const centre = resolveFootprintCentre(footprint, bounds.max.y);
+    const baseId = composite
+      ? `r${rangedCount}-m${meleeCount}-${zoneIndex}`
+      : `simple-r${rangedCount}-m${meleeCount}-${zoneIndex}`;
+    const id = exporterSuffix ? `${baseId}-dup${exporterSuffix}` : baseId;
+    zones.push({
+      id,
+      zoneIndex,
+      realm,
+      sourceName: node.name,
+      rangedCount,
+      meleeCount,
+      centre,
+      bounds: { min: bounds.min.clone(), max: bounds.max.clone() },
+      worldTransform: node.computeWorldMatrix(true).clone(),
+      footprint,
+    });
+    hideHelperGeometry(node, realm, "enemySpawnZone");
+  }
+
+  zones.sort((left, right) => left.id.localeCompare(right.id) || left.sourceName.localeCompare(right.sourceName));
+  const duplicateIds = zones.filter((zone, index) => zones.findIndex((candidate) => candidate.id === zone.id) !== index);
+  if (duplicateIds.length) {
+    throw new Error(`${realm} Realm import validation failed: duplicate authored enemy Spawn Zone IDs [${duplicateIds.map((zone) => zone.id).join(", ")}].`);
+  }
+  if (!zones.length) {
+    throw new Error(
+      `${realm} Realm import validation failed: no authored enemy Spawn Zones found. Accepted names: Spawn_<Ranged>_Ranged_<Melee>_Melee_<ZoneIndex> (legacy Meele spelling also accepted), or Spawn 1 through Spawn 5.`,
+    );
+  }
+  return zones;
+}
+
+function hideHelperGeometry(node: Node, realm: RealmName, authoredObject: string) {
+  for (const mesh of meshesForNode(node)) {
+    mesh.metadata = {
+      ...(mesh.metadata ?? {}),
+      realm,
+      authoredObject,
+      cameraOccluder: false,
+    };
+    mesh.isPickable = false;
+    mesh.checkCollisions = false;
+    mesh.visibility = 0;
+    mesh.isVisible = false;
+    mesh.setEnabled(false);
+  }
+}
+
+function createCachedPlanarFootprint(meshes: readonly AbstractMesh[], label: string): CachedPlanarFootprint {
+  const triangles: PlanarFootprintTriangle[] = [];
+  for (const mesh of meshes) {
+    const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    if (!positions?.length) continue;
+    const indices = mesh.getIndices() ?? Array.from({ length: positions.length / 3 }, (_, index) => index);
+    const world = mesh.computeWorldMatrix(true);
+    for (let offset = 0; offset + 2 < indices.length; offset += 3) {
+      const a = transformedVertex(positions, Number(indices[offset]), world);
+      const b = transformedVertex(positions, Number(indices[offset + 1]), world);
+      const c = transformedVertex(positions, Number(indices[offset + 2]), world);
+      triangles.push({
+        ax: a.x,
+        az: a.z,
+        bx: b.x,
+        bz: b.z,
+        cx: c.x,
+        cz: c.z,
+        minX: Math.min(a.x, b.x, c.x),
+        maxX: Math.max(a.x, b.x, c.x),
+        minZ: Math.min(a.z, b.z, c.z),
+        maxZ: Math.max(a.z, b.z, c.z),
+      });
+    }
+  }
+  if (!triangles.length) throw new Error(`Level 1 import validation failed: ${label} has no triangle geometry.`);
+
+  const minX = Math.min(...triangles.map((triangle) => triangle.minX));
+  const maxX = Math.max(...triangles.map((triangle) => triangle.maxX));
+  const minZ = Math.min(...triangles.map((triangle) => triangle.minZ));
+  const maxZ = Math.max(...triangles.map((triangle) => triangle.maxZ));
+  const cells = new Map<string, number[]>();
+  for (const [index, triangle] of triangles.entries()) {
+    const minimumCellX = Math.floor(triangle.minX / FOOTPRINT_GRID_SIZE);
+    const maximumCellX = Math.floor(triangle.maxX / FOOTPRINT_GRID_SIZE);
+    const minimumCellZ = Math.floor(triangle.minZ / FOOTPRINT_GRID_SIZE);
+    const maximumCellZ = Math.floor(triangle.maxZ / FOOTPRINT_GRID_SIZE);
+    for (let cellX = minimumCellX; cellX <= maximumCellX; cellX += 1) {
+      for (let cellZ = minimumCellZ; cellZ <= maximumCellZ; cellZ += 1) {
+        const key = footprintCellKey(cellX, cellZ);
+        const bucket = cells.get(key) ?? [];
+        bucket.push(index);
+        cells.set(key, bucket);
+      }
+    }
+  }
+  return { minX, maxX, minZ, maxZ, cellSize: FOOTPRINT_GRID_SIZE, triangles, cells };
+}
+
+function transformedVertex(positions: ArrayLike<number>, index: number, world: Matrix) {
+  return Vector3.TransformCoordinates(
+    new Vector3(positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]),
+    world,
+  );
+}
+
+function resolveFootprintCentre(footprint: CachedPlanarFootprint, y: number) {
+  const boundsCentre = new Vector3(
+    (footprint.minX + footprint.maxX) / 2,
+    y,
+    (footprint.minZ + footprint.maxZ) / 2,
+  );
+  if (footprintContainsPoint(footprint, boundsCentre.x, boundsCentre.z)) return boundsCentre;
+  let largest: PlanarFootprintTriangle | null = null;
+  let largestArea = 0;
+  for (const triangle of footprint.triangles) {
+    const area = Math.abs(projectedTriangleArea(triangle));
+    if (area > largestArea) {
+      largest = triangle;
+      largestArea = area;
+    }
+  }
+  if (!largest) throw new Error("Level 1 import validation failed: an authored Spawn Zone has no planar area.");
+  return new Vector3(
+    (largest.ax + largest.bx + largest.cx) / 3,
+    y,
+    (largest.az + largest.bz + largest.cz) / 3,
+  );
+}
+
+export function footprintOverlapsCircle(
+  footprint: CachedPlanarFootprint,
+  position: Pick<Vector3, "x" | "z">,
+  radius: number,
+) {
+  const safeRadius = Math.max(0, radius);
+  if (position.x + safeRadius < footprint.minX || position.x - safeRadius > footprint.maxX
+    || position.z + safeRadius < footprint.minZ || position.z - safeRadius > footprint.maxZ) return false;
+  const radiusSquared = safeRadius ** 2;
+  return visitFootprintTriangles(
+    footprint,
+    position.x - safeRadius,
+    position.x + safeRadius,
+    position.z - safeRadius,
+    position.z + safeRadius,
+    (triangle) => pointInProjectedTriangle(position.x, position.z, triangle)
+      || pointSegmentDistanceSquared(position.x, position.z, triangle.ax, triangle.az, triangle.bx, triangle.bz) <= radiusSquared
+      || pointSegmentDistanceSquared(position.x, position.z, triangle.bx, triangle.bz, triangle.cx, triangle.cz) <= radiusSquared
+      || pointSegmentDistanceSquared(position.x, position.z, triangle.cx, triangle.cz, triangle.ax, triangle.az) <= radiusSquared,
+  );
+}
+
+export function footprintContainsCircle(
+  footprint: CachedPlanarFootprint,
+  position: Pick<Vector3, "x" | "z">,
+  radius: number,
+) {
+  const safeRadius = Math.max(0, radius);
+  if (!footprintContainsPoint(footprint, position.x, position.z)) return false;
+  if (safeRadius <= .000001) return true;
+  // Spawn zones are authored as simple helper volumes. Checking a dense ring
+  // against the actual projected triangles preserves rotated/irregular shapes
+  // while keeping member capsules wholly inside the helper footprint.
+  for (let index = 0; index < 24; index += 1) {
+    const angle = index / 24 * Math.PI * 2;
+    if (!footprintContainsPoint(
+      footprint,
+      position.x + Math.cos(angle) * safeRadius,
+      position.z + Math.sin(angle) * safeRadius,
+    )) return false;
+  }
+  return true;
+}
+
+function footprintContainsPoint(footprint: CachedPlanarFootprint, x: number, z: number) {
+  if (x < footprint.minX || x > footprint.maxX || z < footprint.minZ || z > footprint.maxZ) return false;
+  return visitFootprintTriangles(footprint, x, x, z, z, (triangle) => pointInProjectedTriangle(x, z, triangle));
+}
+
+function visitFootprintTriangles(
+  footprint: CachedPlanarFootprint,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  predicate: (triangle: PlanarFootprintTriangle) => boolean,
+) {
+  const minimumCellX = Math.floor(minX / footprint.cellSize);
+  const maximumCellX = Math.floor(maxX / footprint.cellSize);
+  const minimumCellZ = Math.floor(minZ / footprint.cellSize);
+  const maximumCellZ = Math.floor(maxZ / footprint.cellSize);
+  const visited = new Set<number>();
+  for (let cellX = minimumCellX; cellX <= maximumCellX; cellX += 1) {
+    for (let cellZ = minimumCellZ; cellZ <= maximumCellZ; cellZ += 1) {
+      const bucket = footprint.cells.get(footprintCellKey(cellX, cellZ));
+      if (!bucket) continue;
+      for (const index of bucket) {
+        if (visited.has(index)) continue;
+        visited.add(index);
+        const triangle = footprint.triangles[index];
+        if (triangle.maxX < minX || triangle.minX > maxX || triangle.maxZ < minZ || triangle.minZ > maxZ) continue;
+        if (predicate(triangle)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function footprintCellKey(x: number, z: number) {
+  return `${x}:${z}`;
+}
+
+function projectedTriangleArea(triangle: PlanarFootprintTriangle) {
+  return (triangle.bx - triangle.ax) * (triangle.cz - triangle.az)
+    - (triangle.bz - triangle.az) * (triangle.cx - triangle.ax);
+}
+
+function pointInProjectedTriangle(x: number, z: number, triangle: PlanarFootprintTriangle) {
+  if (Math.abs(projectedTriangleArea(triangle)) <= .00000001) return false;
+  const first = projectedEdgeSign(x, z, triangle.ax, triangle.az, triangle.bx, triangle.bz);
+  const second = projectedEdgeSign(x, z, triangle.bx, triangle.bz, triangle.cx, triangle.cz);
+  const third = projectedEdgeSign(x, z, triangle.cx, triangle.cz, triangle.ax, triangle.az);
+  const hasNegative = first < -.000001 || second < -.000001 || third < -.000001;
+  const hasPositive = first > .000001 || second > .000001 || third > .000001;
+  return !(hasNegative && hasPositive);
+}
+
+function projectedEdgeSign(px: number, pz: number, ax: number, az: number, bx: number, bz: number) {
+  return (px - bx) * (az - bz) - (ax - bx) * (pz - bz);
+}
+
+function pointSegmentDistanceSquared(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lengthSquared = dx * dx + dz * dz;
+  if (lengthSquared <= .00000001) return (px - ax) ** 2 + (pz - az) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared));
+  return (px - (ax + dx * t)) ** 2 + (pz - (az + dz * t)) ** 2;
 }
 
 function detectAncientTreeSources(nodes: Node[], realm: RealmName): AncientTreeSource[] {
@@ -1283,7 +1615,9 @@ function stripInternalRealm(realm: ClassifiedRealm): ImportedRealm {
     pathMeshes: realm.pathMeshes,
     pitMeshes: realm.pitMeshes,
     blockerMeshes: realm.blockerMeshes,
+    blockerFootprints: realm.blockerFootprints,
     plateCollisionMeshes: realm.plateCollisionMeshes,
+    enemySpawnZones: realm.enemySpawnZones,
     splitPlates: realm.splitPlates,
     spawnPlate: realm.spawnPlate,
     exitPlate: realm.exitPlate,

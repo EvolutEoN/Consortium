@@ -8,21 +8,29 @@ import {
 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { AbilityController } from "./AbilityController";
+import { AbilityRouteResolver } from "./AbilityRouteResolver";
 import {
-  ARC_SLASH_ARC_DEGREES,
   ARC_SLASH_COOLDOWN_MS,
   ARC_SLASH_DAMAGE,
   ARC_SLASH_RANGE,
   ARC_SLASH_RECOVERY_MS,
-  ARC_SLASH_VISUAL_MS,
+  ARC_SLASH_TRAVEL_DISTANCE,
+  ARC_SLASH_TRAVEL_SPEED,
   BASIC_ATTACK_ARC_DEGREES,
   BASIC_ATTACK_DAMAGE,
   BASIC_ATTACK_RANGE,
   BASIC_ATTACK_RECOVERY_MS,
   BASIC_ATTACK_VISUAL_MS,
+  EASY_ARC_SLASH_ASSIST_CONE_DEGREES,
+  EASY_BASIC_ASSIST_CLOSE_RADIUS,
+  EASY_BASIC_ASSIST_CONE_DEGREES,
+  EASY_BASIC_ASSIST_FINAL_DISTANCE,
+  EASY_BASIC_ASSIST_MAX_STEP,
+  EASY_BASIC_ASSIST_RANGE,
 } from "./CombatConfig";
 import type { DifficultySettings } from "./DifficultyConfig";
 import type { EnemyDamageSource } from "./EnemyController";
+import type { RealmName } from "./ForestMap";
 import type { PlayerController } from "./PlayerController";
 import type { RealmManager } from "./RealmManager";
 import type { UIManager } from "./UIManager";
@@ -40,13 +48,32 @@ export type EnemyArcHit = {
   guardianTreeId?: string;
 };
 
+export type CombatAssistCandidate = {
+  enemyId: string;
+  position: Vector3;
+};
+
 export interface CombatEnemyTargets {
+  getCombatAssistCandidates(origin: Vector3, maximumRange: number): CombatAssistCandidate[];
+  isEnemyBodyBlocking(position: Vector3, ignoredEnemyId?: string): boolean;
   damageEnemiesInArc(
     origin: Vector3,
     forward: Vector3,
     range: number,
     arcRadians: number,
     damage: number,
+    now: number,
+  ): {
+    hits: EnemyArcHit[];
+    hitCount: number;
+    killCount: number;
+  };
+  damageEnemiesAlongSegment(
+    previous: Vector3,
+    current: Vector3,
+    halfWidth: number,
+    damage: number,
+    ignoredEnemyIds: ReadonlySet<string>,
     now: number,
   ): {
     hits: EnemyArcHit[];
@@ -64,8 +91,23 @@ type SlashEffect = {
   endScale: number;
 };
 
+type TravellingArcSlash = {
+  mesh: Mesh;
+  material: StandardMaterial;
+  realm: RealmName;
+  direction: Vector3;
+  travelled: number;
+  lastUpdatedAt: number;
+  hitEnemyIds: Set<string>;
+};
+
+const ARC_SLASH_TRAVEL_HALF_WIDTH = ARC_SLASH_RANGE * .48;
+const ARC_SLASH_START_OFFSET = .9;
+const ARC_SLASH_SURFACE_HEIGHT = .28;
+
 export class PlayerCombatController {
   private enemyTargets: CombatEnemyTargets | null = null;
+  private readonly assistRoutes: AbilityRouteResolver;
   private currentHealth: number;
   private ready = false;
   private dead = false;
@@ -76,6 +118,7 @@ export class PlayerCombatController {
   private attackStateEndsAt = 0;
   private attackState: "IDLE" | "BASIC" | "ARC_SLASH" = "IDLE";
   private readonly slashEffects: SlashEffect[] = [];
+  private readonly travellingArcSlashes: TravellingArcSlash[] = [];
   private totalBasicAttacks = 0;
   private totalArcSlashes = 0;
   private totalHits = 0;
@@ -91,6 +134,10 @@ export class PlayerCombatController {
     private readonly ui: UIManager,
     readonly difficulty: DifficultySettings,
   ) {
+    this.assistRoutes = new AbilityRouteResolver(
+      realms,
+      (position, ignoredEnemyId) => this.enemyTargets?.isEnemyBodyBlocking(position, ignoredEnemyId) ?? false,
+    );
     this.currentHealth = difficulty.playerMaximumHealth;
     this.ui.setHealth(this.currentHealth);
     this.updateHud(performance.now());
@@ -134,13 +181,26 @@ export class PlayerCombatController {
       effect.mesh.scaling.setAll(scale);
       effect.material.alpha = (1 - progress) * .82;
     }
+    this.updateTravellingArcSlashes(now);
     this.updateHud(now);
   }
 
   tryBasicAttackAtPointer(clientX: number, clientY: number, now = performance.now()) {
     if (!this.canAttack(now) || now < this.basicRecoveryEndsAt) return false;
     const worldPoint = this.pickWorldPoint(clientX, clientY);
-    if (worldPoint) this.player.faceTowards(worldPoint);
+    const assistedTarget = this.difficulty.id === "EASY" && worldPoint
+      ? this.findAssistedTarget(
+        worldPoint.subtract(this.player.position),
+        EASY_BASIC_ASSIST_RANGE,
+        EASY_BASIC_ASSIST_CONE_DEGREES,
+      )
+      : null;
+    if (assistedTarget) {
+      this.applyEasyBasicAssistStep(assistedTarget);
+      this.player.faceTowards(assistedTarget.position);
+    } else if (worldPoint) {
+      this.player.faceTowards(worldPoint);
+    }
     this.basicRecoveryEndsAt = now + BASIC_ATTACK_RECOVERY_MS;
     this.attackStateEndsAt = this.basicRecoveryEndsAt;
     this.attackState = "BASIC";
@@ -152,6 +212,10 @@ export class PlayerCombatController {
   }
 
   tryArcSlash(now = performance.now()) {
+    return this.tryArcSlashAtPointer(null, null, now);
+  }
+
+  tryArcSlashAtPointer(clientX: number | null, clientY: number | null, now = performance.now()) {
     if (!this.ready || this.levelComplete || this.dead || this.player.isFalling
       || !this.player.canAcceptInput || this.abilities.isTimeShifting || this.abilities.isBlinkTargeting
       || this.realms.isTransitioning || this.realms.isCollapsing) return false;
@@ -161,6 +225,18 @@ export class PlayerCombatController {
       this.ui.showMessage(`ARC SLASH RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 900, 2);
       return true;
     }
+    const aimPoint = clientX === null || clientY === null ? null : this.pickWorldPoint(clientX, clientY);
+    const currentForward = new Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
+    const intendedDirection = aimPoint ? aimPoint.subtract(this.player.position) : currentForward;
+    if (aimPoint) this.player.faceTowards(aimPoint);
+    if (this.difficulty.id === "EASY") {
+      const assistedTarget = this.findAssistedTarget(
+        intendedDirection,
+        ARC_SLASH_RANGE,
+        EASY_ARC_SLASH_ASSIST_CONE_DEGREES,
+      );
+      if (assistedTarget) this.player.faceTowards(assistedTarget.position);
+    }
     this.player.stop();
     this.arcSlashCooldownEndsAt = now + ARC_SLASH_COOLDOWN_MS;
     this.basicRecoveryEndsAt = Math.max(this.basicRecoveryEndsAt, now + ARC_SLASH_RECOVERY_MS);
@@ -168,8 +244,8 @@ export class PlayerCombatController {
     this.attackState = "ARC_SLASH";
     this.totalArcSlashes += 1;
     this.player.playAttackAnimation("arc", now);
-    this.spawnSlashEffect(ARC_SLASH_RANGE, ARC_SLASH_ARC_DEGREES, ARC_SLASH_VISUAL_MS, true, now);
-    this.damageArc(ARC_SLASH_RANGE, ARC_SLASH_ARC_DEGREES, ARC_SLASH_DAMAGE, now);
+    const travelDirection = new Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw)).normalize();
+    this.spawnTravellingArcSlash(travelDirection, now);
     this.updateHud(now);
     return true;
   }
@@ -218,6 +294,7 @@ export class PlayerCombatController {
     this.invulnerable = false;
     this.ready = false;
     this.cancelActiveAttacks();
+    this.clearTravellingArcSlashes();
     this.updateHud(now);
   }
 
@@ -231,6 +308,7 @@ export class PlayerCombatController {
     if (this.disposed) return;
     this.disposed = true;
     this.cancelActiveAttacks();
+    this.clearTravellingArcSlashes();
     for (const effect of this.slashEffects) {
       effect.mesh.dispose(false, false);
       effect.material.dispose(false, false);
@@ -256,6 +334,7 @@ export class PlayerCombatController {
     this.dead = true;
     this.playerDeaths += 1;
     this.cancelActiveAttacks();
+    this.clearTravellingArcSlashes();
     this.player.beginCombatDeath(source === "PIT");
     this.deathEvent = { source, occurredAt: now };
   }
@@ -277,6 +356,64 @@ export class PlayerCombatController {
       now,
     );
     this.totalHits += result.hitCount;
+  }
+
+  private findAssistedTarget(
+    intendedDirection: Vector3,
+    maximumRange: number,
+    coneDegrees: number,
+  ): CombatAssistCandidate | null {
+    if (!this.enemyTargets) return null;
+    const planarIntent = new Vector3(intendedDirection.x, 0, intendedDirection.z);
+    if (planarIntent.lengthSquared() < .000001) return null;
+    planarIntent.normalize();
+    const cosineThreshold = Math.cos(coneDegrees * Math.PI / 360);
+    let selected: { candidate: CombatAssistCandidate; alignment: number; distance: number } | null = null;
+
+    for (const candidate of this.enemyTargets.getCombatAssistCandidates(this.player.position, maximumRange)) {
+      const toward = new Vector3(
+        candidate.position.x - this.player.position.x,
+        0,
+        candidate.position.z - this.player.position.z,
+      );
+      const distance = toward.length();
+      if (distance < .0001) continue;
+      const alignment = Vector3.Dot(planarIntent, toward.scale(1 / distance));
+      if (distance > EASY_BASIC_ASSIST_CLOSE_RADIUS && alignment < cosineThreshold) continue;
+      const route = this.assistRoutes.resolve(
+        this.player.position,
+        candidate.position,
+        maximumRange,
+        candidate.enemyId,
+        0,
+      );
+      if (!route.reachedDestination) continue;
+      if (!selected
+        || alignment > selected.alignment + .0001
+        || Math.abs(alignment - selected.alignment) <= .0001 && distance < selected.distance - .0001
+        || Math.abs(alignment - selected.alignment) <= .0001
+          && Math.abs(distance - selected.distance) <= .0001
+          && candidate.enemyId.localeCompare(selected.candidate.enemyId) < 0) {
+        selected = { candidate, alignment, distance };
+      }
+    }
+    return selected?.candidate ?? null;
+  }
+
+  private applyEasyBasicAssistStep(target: CombatAssistCandidate) {
+    const origin = this.player.position.clone();
+    const toward = new Vector3(target.position.x - origin.x, 0, target.position.z - origin.z);
+    const distance = toward.length();
+    if (distance <= BASIC_ATTACK_RANGE || distance < .0001) return;
+    const stepDistance = Math.min(
+      EASY_BASIC_ASSIST_MAX_STEP,
+      Math.max(0, distance - EASY_BASIC_ASSIST_FINAL_DISTANCE),
+    );
+    if (stepDistance <= .0001) return;
+    const requested = origin.add(toward.scale(stepDistance / distance));
+    const route = this.assistRoutes.resolve(origin, requested, stepDistance, target.enemyId, 0);
+    if (!route.point || !route.reachedDestination) return;
+    this.player.moveForAbility(route.point);
   }
 
   private pickWorldPoint(clientX: number, clientY: number) {
@@ -341,6 +478,114 @@ export class PlayerCombatController {
     });
   }
 
+  private spawnTravellingArcSlash(direction: Vector3, now: number) {
+    const segments = 28;
+    const path = Array.from({ length: segments + 1 }, (_, index) => {
+      const amount = index / segments;
+      const x = (amount * 2 - 1) * ARC_SLASH_TRAVEL_HALF_WIDTH;
+      const normalized = x / ARC_SLASH_TRAVEL_HALF_WIDTH;
+      return new Vector3(x, 0, .42 * (1 - normalized * normalized));
+    });
+    const mesh = MeshBuilder.CreateTube("travelling-arc-slash", {
+      path,
+      radius: .11,
+      tessellation: 10,
+      cap: Mesh.CAP_ALL,
+    }, this.scene);
+    const bounds = this.realms.getGroundBounds(this.realms.realm);
+    const boundaryDistance = planarDistanceToBounds(this.player.position, direction, bounds);
+    const startDistance = Math.max(0, Math.min(ARC_SLASH_START_OFFSET, boundaryDistance - .01));
+    const start = this.player.position.add(direction.scale(startDistance));
+    const surface = this.realms.getSurfaceBelow(start);
+    mesh.position.set(
+      start.x,
+      (surface?.point.y ?? this.player.position.y - .97) + ARC_SLASH_SURFACE_HEIGHT,
+      start.z,
+    );
+    mesh.rotation.y = Math.atan2(direction.x, direction.z);
+    mesh.renderingGroupId = 2;
+    mesh.isPickable = false;
+    mesh.checkCollisions = false;
+    mesh.metadata = { combatVfx: true, travellingArcSlash: true, cameraOccluder: false };
+
+    const material = new StandardMaterial("travelling-arc-slash-material", this.scene);
+    material.diffuseColor = new Color3(.55, .22, 1);
+    material.emissiveColor = new Color3(.72, .38, 1);
+    material.specularColor = Color3.Black();
+    material.disableLighting = true;
+    material.disableDepthWrite = true;
+    material.backFaceCulling = false;
+    material.alphaMode = Constants.ALPHA_ADD;
+    material.alpha = .86;
+    mesh.material = material;
+    this.travellingArcSlashes.push({
+      mesh,
+      material,
+      realm: this.realms.realm,
+      direction: direction.clone(),
+      travelled: 0,
+      lastUpdatedAt: now,
+      hitEnemyIds: new Set(),
+    });
+  }
+
+  private updateTravellingArcSlashes(now: number) {
+    for (let index = this.travellingArcSlashes.length - 1; index >= 0; index -= 1) {
+      const slash = this.travellingArcSlashes[index];
+      if (this.dead || this.levelComplete || slash.realm !== this.realms.realm) {
+        this.disposeTravellingArcSlash(index);
+        continue;
+      }
+      const deltaSeconds = Math.min(.05, Math.max(0, now - slash.lastUpdatedAt) / 1000);
+      slash.lastUpdatedAt = now;
+      const remaining = Math.max(0, ARC_SLASH_TRAVEL_DISTANCE - slash.travelled);
+      const step = Math.min(remaining, ARC_SLASH_TRAVEL_SPEED * deltaSeconds);
+      if (step <= .0001) {
+        if (remaining <= .0001) this.disposeTravellingArcSlash(index);
+        continue;
+      }
+      const previous = slash.mesh.position.clone();
+      const bounds = this.realms.getGroundBounds(slash.realm);
+      const proposed = previous.add(slash.direction.scale(step));
+      const clipped = clipPlanarSegmentToBounds(previous, proposed, bounds);
+      const current = clipped.point;
+      const surface = this.realms.getSurfaceBelowInRealm(current, slash.realm);
+      if (surface) current.y = surface.point.y + ARC_SLASH_SURFACE_HEIGHT;
+      slash.mesh.position.copyFrom(current);
+      const result = this.enemyTargets?.damageEnemiesAlongSegment(
+        previous,
+        current,
+        ARC_SLASH_TRAVEL_HALF_WIDTH,
+        ARC_SLASH_DAMAGE,
+        slash.hitEnemyIds,
+        now,
+      );
+      if (result) {
+        for (const hit of result.hits) slash.hitEnemyIds.add(hit.enemyId);
+        this.totalHits += result.hitCount;
+      }
+      slash.travelled += step * clipped.fraction;
+      slash.material.alpha = .72 + Math.sin(now * .02) * .12;
+      if (clipped.reachedBoundary || slash.travelled >= ARC_SLASH_TRAVEL_DISTANCE - .0001) {
+        this.disposeTravellingArcSlash(index);
+      }
+    }
+  }
+
+  private clearTravellingArcSlashes() {
+    for (let index = this.travellingArcSlashes.length - 1; index >= 0; index -= 1) {
+      this.disposeTravellingArcSlash(index);
+    }
+  }
+
+  private disposeTravellingArcSlash(index: number) {
+    const slash = this.travellingArcSlashes[index];
+    if (!slash) return;
+    slash.mesh.dispose(false, false);
+    slash.material.dispose(false, false);
+    this.travellingArcSlashes.splice(index, 1);
+  }
+
   private updateHud(now: number) {
     const remaining = Math.max(0, this.arcSlashCooldownEndsAt - now) / 1000;
     const active = this.attackState === "ARC_SLASH" && now < this.attackStateEndsAt;
@@ -353,4 +598,42 @@ export class PlayerCombatController {
       { statusText: active ? "SLASHING" : undefined },
     );
   }
+}
+
+function planarDistanceToBounds(
+  origin: Vector3,
+  direction: Vector3,
+  bounds: { min: Vector3; max: Vector3 },
+) {
+  let distance = Number.POSITIVE_INFINITY;
+  if (direction.x > .000001) distance = Math.min(distance, (bounds.max.x - origin.x) / direction.x);
+  else if (direction.x < -.000001) distance = Math.min(distance, (bounds.min.x - origin.x) / direction.x);
+  if (direction.z > .000001) distance = Math.min(distance, (bounds.max.z - origin.z) / direction.z);
+  else if (direction.z < -.000001) distance = Math.min(distance, (bounds.min.z - origin.z) / direction.z);
+  return Math.max(0, distance);
+}
+
+function clipPlanarSegmentToBounds(
+  start: Vector3,
+  end: Vector3,
+  bounds: { min: Vector3; max: Vector3 },
+) {
+  const delta = end.subtract(start);
+  let fraction = 1;
+  if (delta.x > .000001 && end.x > bounds.max.x) {
+    fraction = Math.min(fraction, (bounds.max.x - start.x) / delta.x);
+  } else if (delta.x < -.000001 && end.x < bounds.min.x) {
+    fraction = Math.min(fraction, (bounds.min.x - start.x) / delta.x);
+  }
+  if (delta.z > .000001 && end.z > bounds.max.z) {
+    fraction = Math.min(fraction, (bounds.max.z - start.z) / delta.z);
+  } else if (delta.z < -.000001 && end.z < bounds.min.z) {
+    fraction = Math.min(fraction, (bounds.min.z - start.z) / delta.z);
+  }
+  fraction = Math.max(0, Math.min(1, fraction));
+  return {
+    point: start.add(delta.scale(fraction)),
+    fraction,
+    reachedBoundary: fraction < 1,
+  };
 }

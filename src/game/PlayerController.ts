@@ -1,6 +1,7 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { RealmName } from "./ForestMap";
+import type { MovementSurface } from "./Level1Loader";
 import { LEVEL_NORTH_VECTOR } from "./Level1Config";
 import {
   movementSpeedForRealm,
@@ -18,6 +19,7 @@ export class PlayerController {
   private readonly visual: PlayerVisualController;
   private activeMoveSpeed = movementSpeedForRealm("MAIN");
   private destination: Vector3 | null = null;
+  private destinationSurface: MovementSurface | null = null;
   private readonly marker: Mesh;
   private falling = false;
   private fallElapsed = 0;
@@ -91,11 +93,12 @@ export class PlayerController {
     this.visual.playHitVisual(now);
   }
 
-  setDestination(surfacePoint: Vector3) {
+  setDestination(surfacePoint: Vector3, surfaceKind: MovementSurface) {
     if (!this.canAcceptInput) return false;
     const destination = surfacePoint.add(new Vector3(0, .97, 0));
     if (planarDistanceSquared(destination, this.mesh.position) < .12) return false;
     this.destination = destination;
+    this.destinationSurface = surfaceKind;
     this.marker.position.set(surfacePoint.x, surfacePoint.y + .05, surfacePoint.z);
     this.marker.setEnabled(true);
     this.blockedFor = 0;
@@ -104,6 +107,7 @@ export class PlayerController {
 
   stop() {
     this.destination = null;
+    this.destinationSurface = null;
     this.marker.setEnabled(false);
     this.blockedFor = 0;
     this.movingThisFrame = false;
@@ -287,7 +291,7 @@ export class PlayerController {
       before.y + PLAYER_MAX_STEP_HEIGHT + 1,
       before.z + direction.z * stepProbeDistance,
     ));
-    let bypassSpawnPlateRim = false;
+    let advanceAcrossSpawnPlateRim = false;
     // The authored plate helper is both a collision mesh and a supporting
     // surface. Raise only for this bounded step so collision does not turn the
     // plate rim into a wall or enable generic wall climbing.
@@ -302,13 +306,18 @@ export class PlayerController {
           return;
         }
         this.mesh.position.y = incomingSurface.point.y + .97;
-        bypassSpawnPlateRim = incomingSurface.authoredObject === "spawnPlateCollision";
+        advanceAcrossSpawnPlateRim = incomingSurface.authoredObject === "spawnPlateCollision";
       }
     }
-    if (bypassSpawnPlateRim) {
+    const enterVerifiedPit = this.destinationSurface === "pit" && incomingSurface?.kind === "pit";
+    if (enterVerifiedPit) {
+      // A pit destination is intentional. Allow only this verified small step
+      // across the authored pit rim so the capsule can become pit-supported.
+      this.mesh.position.x += direction.x * distance;
+      this.mesh.position.z += direction.z * distance;
+    } else if (advanceAcrossSpawnPlateRim) {
       // The Spawn Plate helper is a single closed shell around visible stairs.
-      // Advance across only that verified rim instead of letting the shell's
-      // vertical side reject the step before the capsule reaches its top.
+      // Preserve its existing, separately bounded step-up behavior.
       this.mesh.position.x += direction.x * distance;
       this.mesh.position.z += direction.z * distance;
     } else {
@@ -340,16 +349,18 @@ export class PlayerController {
 
   private updateFall(deltaSeconds: number) {
     this.fallElapsed += deltaSeconds;
-    if (this.fallElapsed < .52) {
-      this.mesh.position.y -= (3.5 + this.fallElapsed * 11) * deltaSeconds;
-      this.mesh.rotation.y += deltaSeconds * 4;
-      this.mesh.scaling.y = Math.max(.35, 1 - this.fallElapsed * .75);
+    if (this.fallElapsed < 1.4) {
+      this.mesh.position.y -= (2.8 + this.fallElapsed * 6.2) * deltaSeconds;
+      this.mesh.rotation.y += deltaSeconds * (3.2 + this.fallElapsed * 2.1);
+      this.mesh.rotation.x += deltaSeconds * .7;
+      this.mesh.rotation.z += deltaSeconds * .45;
+      this.mesh.scaling.setAll(Math.max(.18, 1 - this.fallElapsed * .58));
       return;
     }
     // Pit recovery is owned by the authoritative combat/death pipeline. Keep
     // the player hidden and input-locked until respawnAfterDeath is called.
     this.mesh.setEnabled(false);
-    this.fallElapsed = .52;
+    this.fallElapsed = 1.4;
   }
 
   dispose() {

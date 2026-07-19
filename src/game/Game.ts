@@ -366,8 +366,12 @@ export class Game {
       this.abilities.update(now);
       this.combat.update(now);
       if (this.lastEnemyRealm !== this.realms.realm) {
-        this.lastEnemyRealm = this.realms.realm;
+        const enteredRealm = this.realms.realm;
+        this.lastEnemyRealm = enteredRealm;
         this.enemies.onRealmChanged();
+        if (enteredRealm === "TORN") {
+          this.enemies.onTornRealmEntered((treeId) => this.treePuzzle.isTreeCleansed(treeId));
+        }
       }
       if (!this.realms.isCollapsing && this.collapseCompletesAt <= 0) this.enemies.update(delta, now);
       this.player.updateAbilityVisuals(now);
@@ -429,7 +433,7 @@ export class Game {
       } else if (event.type === "guardian-cleared") {
         this.tornWarningTier = 0;
         message = {
-          text: "TREE GUARDIANS DEFEATED — REALM STABILITY RESTORED TO 30 SECONDS",
+          text: "TREE GUARDIANS DEFEATED — REALM STABILITY RESTORED TO 60 SECONDS",
           duration: 2_200,
           priority: 4,
         };
@@ -446,14 +450,12 @@ export class Game {
     this.treeAbilities.onPlayerDeath(now);
     this.enemies.onPlayerDeath();
     this.deathCompletesAt = now + (event.source === "PIT" ? PLAYER_PIT_RESPAWN_MS : PLAYER_DEATH_RESPAWN_MS);
-    if (this.difficultyId === "HARD") {
-      this.ui.showMessage(event.source === "PIT"
-        ? "PIT DEATH — HARD RUN RESETTING"
-        : "PLAYER DEFEATED — HARD RUN RESETTING", 1_500, 6);
+    if (event.source === "PIT") {
+      this.ui.showMessage("MISSION FAILED — FELL INTO THE ABYSS", 1_900, 6);
+    } else if (this.difficultyId === "HARD") {
+      this.ui.showMessage("PLAYER DEFEATED — HARD RUN RESETTING", 1_500, 6);
     } else {
-      this.ui.showMessage(event.source === "PIT"
-        ? "THE PIT CLAIMS YOU — RETURNING TO MAIN SPAWN"
-        : "PLAYER DEFEATED — RETURNING TO MAIN SPAWN", 1_500, 6);
+      this.ui.showMessage("PLAYER DEFEATED — RETURNING TO MAIN SPAWN", 1_500, 6);
     }
   }
 

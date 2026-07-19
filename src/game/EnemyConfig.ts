@@ -2,16 +2,6 @@ import type { DifficultySettings } from "./DifficultyConfig";
 
 export type EnemyType = "MELEE" | "RANGED";
 
-export const AMBIENT_GROUPS_PER_REALM = 4;
-export const AMBIENT_GROUP_SIZES = [2, 3, 4, 5] as const;
-
-export const GROUP_COMPOSITION: Record<(typeof AMBIENT_GROUP_SIZES)[number], readonly EnemyType[]> = {
-  2: ["MELEE", "MELEE"],
-  3: ["MELEE", "MELEE", "MELEE"],
-  4: ["MELEE", "MELEE", "MELEE", "RANGED"],
-  5: ["MELEE", "MELEE", "MELEE", "RANGED", "RANGED"],
-};
-
 export const GUARDIAN_COMPOSITION: readonly EnemyType[] = [
   "MELEE",
   "MELEE",
@@ -44,15 +34,15 @@ export const ENEMY_PROJECTILE_HIT_RADIUS = .78;
 export const ENEMY_DEATH_VISUAL_MS = 480;
 export const ENEMY_HIT_FLASH_MS = 170;
 export const ENEMY_RETURN_TOLERANCE = .3;
+export const ENEMY_COLLISION_RADIUS = .43;
 
-export const AMBIENT_GROUP_MINIMUM_SEPARATION = 18;
-export const AMBIENT_GROUP_PLAYER_CLEARANCE = 16;
-export const AMBIENT_GROUP_TREE_CLEARANCE = 10;
-export const AMBIENT_GROUP_PLATE_CLEARANCE = 8;
 export const AMBIENT_GROUP_MEMBER_SPACING = 2.1;
 export const AMBIENT_SPAWN_ATTEMPTS = 320;
+export const AMBIENT_ZONE_RESPAWN_MS = 30_000;
+export const AMBIENT_ZONE_RESPAWN_RETRY_MS = 1_000;
 export const GUARDIAN_RING_MINIMUM_RADIUS = 4.5;
 export const GUARDIAN_RING_MAXIMUM_RADIUS = 7.4;
+export const GUARDIAN_GROUP_ALERT_RADIUS = 13;
 
 export function enemyMaximumHealth(type: EnemyType, difficulty: DifficultySettings) {
   return type === "MELEE" ? difficulty.meleeEnemyHealth : difficulty.rangedEnemyHealth;

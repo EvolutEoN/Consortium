@@ -3,11 +3,13 @@ import type { Scene, TransformNode } from "@babylonjs/core";
 import type { MapPoint, RealmName, TreeSite } from "./ForestMap";
 import type {
   AncientTreeVisual,
+  EnemySpawnZone,
   Level1Registry,
   Level1Statistics,
   MovementSurface,
   WorldBounds,
 } from "./Level1Loader";
+import { footprintContainsCircle, footprintOverlapsCircle } from "./Level1Loader";
 import { RealmAnchor } from "./RealmAnchor";
 import { SPLIT_PLATE_COOLDOWN_MS, TORN_REALM_DURATION_MS } from "./RealmTimingConfig";
 
@@ -22,17 +24,6 @@ export type SurfaceHit = {
 export type AbilityLanding = SurfaceHit & {
   playerPosition: Vector3;
 };
-
-const FOREST_CLEARANCE_DIRECTIONS = [
-  new Vector3(1, 0, 0),
-  new Vector3(-1, 0, 0),
-  new Vector3(0, 0, 1),
-  new Vector3(0, 0, -1),
-  new Vector3(.707, 0, .707),
-  new Vector3(-.707, 0, .707),
-  new Vector3(.707, 0, -.707),
-  new Vector3(-.707, 0, -.707),
-];
 
 export class RealmManager {
   readonly anchors: RealmAnchor[];
@@ -52,7 +43,7 @@ export class RealmManager {
   private readonly light: HemisphericLight;
   private stabilized = false;
   private exitActivated = false;
-  private readonly blockerIds: Record<RealmName, Set<number>>;
+  private readonly authoredCollisionIds: Record<RealmName, Set<number>>;
 
   constructor(private readonly scene: Scene, private readonly level: Level1Registry) {
     this.scene.collisionsEnabled = true;
@@ -62,9 +53,17 @@ export class RealmManager {
       plate.radius,
     ));
     if (this.anchors.length !== 7) throw new Error(`Expected seven imported Split Plates, found ${this.anchors.length}.`);
-    this.blockerIds = {
-      MAIN: new Set(level.realms.MAIN.blockerMeshes.map((mesh) => mesh.uniqueId)),
-      TORN: new Set(level.realms.TORN.blockerMeshes.map((mesh) => mesh.uniqueId)),
+    this.authoredCollisionIds = {
+      MAIN: new Set([
+        ...level.realms.MAIN.blockerMeshes,
+        ...level.realms.MAIN.plateCollisionMeshes,
+        ...[...level.ancientTreeVisuals.values()].flatMap((tree) => tree.treeMeshes.MAIN),
+      ].map((mesh) => mesh.uniqueId)),
+      TORN: new Set([
+        ...level.realms.TORN.blockerMeshes,
+        ...level.realms.TORN.plateCollisionMeshes,
+        ...[...level.ancientTreeVisuals.values()].flatMap((tree) => tree.treeMeshes.TORN),
+      ].map((mesh) => mesh.uniqueId)),
     };
 
     this.light = new HemisphericLight("realm-ambient", new Vector3(.25, 1, .15), scene);
@@ -88,6 +87,26 @@ export class RealmManager {
   getGroundBounds(realm: RealmName): WorldBounds {
     const bounds = this.level.realms[realm].groundBounds;
     return { min: bounds.min.clone(), max: bounds.max.clone() };
+  }
+
+  getEnemySpawnZones(realm: RealmName): readonly EnemySpawnZone[] {
+    return this.level.realms[realm].enemySpawnZones;
+  }
+
+  isPositionInsideEnemyZone(position: Vector3, zone: EnemySpawnZone, clearanceRadius = 0) {
+    return footprintContainsCircle(zone.footprint, position, clearanceRadius);
+  }
+
+  /** Exact cached forest-blocker footprint overlap used by teleport and enemy placement. */
+  isBlockerOccupied(position: Vector3, realm: RealmName, clearanceRadius = .52) {
+    return this.level.realms[realm].blockerFootprints.some((footprint) => (
+      footprintOverlapsCircle(footprint, position, clearanceRadius)
+    ));
+  }
+
+  isEnemySpawnPositionClear(position: Vector3, realm: RealmName, clearanceRadius = .52) {
+    const landing = this.resolveSafeLanding(position, realm, clearanceRadius);
+    return landing !== null && this.isClearOfPlates(landing.point, realm, clearanceRadius);
   }
 
   getSplitPlatePositions(realm: RealmName): readonly Vector3[] {
@@ -265,22 +284,37 @@ export class RealmManager {
   }
 
   resolveAbilityLanding(position: Vector3): AbilityLanding | null {
-    return this.resolveSafeLanding(position, this.surfaceQueryRealmOverride ?? this.active);
+    return this.resolveSafeLanding(position, this.surfaceQueryRealmOverride ?? this.active, .52);
   }
 
-  resolveEnemyLanding(position: Vector3, realm: RealmName): AbilityLanding | null {
-    return this.resolveSafeLanding(position, realm);
+  resolveEnemyLanding(position: Vector3, realm: RealmName, clearanceRadius = .52): AbilityLanding | null {
+    return this.resolveSafeLanding(position, realm, clearanceRadius);
   }
 
-  private resolveSafeLanding(position: Vector3, realm: RealmName): AbilityLanding | null {
+  hasClearCollisionLine(from: Vector3, to: Vector3, realm: RealmName) {
+    const direction = to.subtract(from);
+    const distance = direction.length();
+    if (distance <= .12) return true;
+    direction.scaleInPlace(1 / distance);
+    const origin = from.add(direction.scale(.06));
+    const collisionIds = this.authoredCollisionIds[realm];
+    return this.scene.pickWithRay(
+      new Ray(origin, direction, Math.max(0, distance - .12)),
+      (mesh) => collisionIds.has(mesh.uniqueId),
+      false,
+    )?.hit !== true;
+  }
+
+  private resolveSafeLanding(position: Vector3, realm: RealmName, clearanceRadius: number): AbilityLanding | null {
     return this.withRealmSurfaceQueries(realm, () => {
       const surface = this.pickSurfaceBelow(position, realm);
       if (!surface || surface.kind === "pit") return null;
       const bounds = this.level.realms[realm].groundBounds;
-      const edgeMargin = .52;
+      const edgeMargin = Math.max(.01, clearanceRadius);
       if (surface.point.x < bounds.min.x + edgeMargin || surface.point.x > bounds.max.x - edgeMargin
         || surface.point.z < bounds.min.z + edgeMargin || surface.point.z > bounds.max.z - edgeMargin) return null;
-      if (!this.isClearOfTrees(surface.point, realm) || this.isNearForestBlocker(surface.point, realm)) return null;
+      if (!this.isClearOfTrees(surface.point, realm, clearanceRadius)
+        || this.isBlockerOccupied(surface.point, realm, clearanceRadius)) return null;
       return {
         kind: surface.kind,
         point: surface.point,
@@ -439,27 +473,28 @@ export class RealmManager {
     return this.level.spawnPosition.clone();
   }
 
-  private isClearOfTrees(position: Vector3, realm: RealmName) {
+  private isClearOfTrees(position: Vector3, realm: RealmName, clearanceRadius = .52) {
     for (const tree of this.level.treeSites) {
-      const clearance = tree.trunkWidth / 2 + .73;
+      const clearance = tree.trunkWidth / 2 + clearanceRadius + .2;
       if (planarDistanceSquared(position, tree) < clearance ** 2) return false;
     }
     for (const tree of this.level.occlusion.smallTrees[realm].proxies) {
-      const clearance = .4 * Math.max(tree.widthFactor, tree.depthFactor) + .63;
+      const clearance = .4 * Math.max(tree.widthFactor, tree.depthFactor) + clearanceRadius + .1;
       if (planarDistanceSquared(position, tree.position) < clearance ** 2) return false;
     }
     return true;
   }
 
-  private isNearForestBlocker(position: Vector3, realm: RealmName) {
-    const blockers = this.blockerIds[realm];
-    if (!blockers.size) return false;
-    const origin = position.add(new Vector3(0, .62, 0));
-    return FOREST_CLEARANCE_DIRECTIONS.some((direction) => this.scene.pickWithRay(
-      new Ray(origin, direction, .58),
-      (mesh) => blockers.has(mesh.uniqueId),
-      false,
-    )?.hit === true);
+  private isClearOfPlates(position: Vector3, realm: RealmName, clearanceRadius: number) {
+    const realmRegistry = this.level.realms[realm];
+    const plates = [
+      ...realmRegistry.splitPlates,
+      ...(realmRegistry.spawnPlate ? [realmRegistry.spawnPlate] : []),
+      ...(realmRegistry.exitPlate ? [realmRegistry.exitPlate] : []),
+    ];
+    return plates.every((plate) => (
+      planarDistanceSquared(position, plate.position) >= (plate.radius + clearanceRadius) ** 2
+    ));
   }
 
   private applyAtmosphere() {

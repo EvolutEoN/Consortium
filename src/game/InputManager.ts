@@ -2,6 +2,7 @@ import { Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { AbilityController } from "./AbilityController";
 import type { ChainExecutionController } from "./ChainExecutionController";
+import type { MovementSurface } from "./Level1Loader";
 import type { PlayerController } from "./PlayerController";
 import type { PlayerCombatController } from "./PlayerCombatController";
 import type { RealmManager } from "./RealmManager";
@@ -18,6 +19,7 @@ export class InputManager {
   private lastIssuedPoint: Vector3 | null = null;
   private lastClientX = 0;
   private lastClientY = 0;
+  private hasPointerPosition = false;
   private movementCommands = 0;
   private heldMovementCommands = 0;
 
@@ -95,6 +97,7 @@ export class InputManager {
     this.canvas.focus({ preventScroll: true });
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
+    this.hasPointerPosition = true;
     if (this.chainExecution.handlePointerDown(event)) {
       this.cancelHeldMovement();
       return;
@@ -126,6 +129,9 @@ export class InputManager {
   };
 
   private readonly onPointerMove = (event: PointerEvent) => {
+    this.lastClientX = event.clientX;
+    this.lastClientY = event.clientY;
+    this.hasPointerPosition = true;
     if (this.chainExecution.isInputLocked) {
       event.preventDefault();
       return;
@@ -134,6 +140,7 @@ export class InputManager {
     if (!this.rightHeld || event.pointerId !== this.rightPointerId) return;
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
+    this.hasPointerPosition = true;
     event.preventDefault();
   };
 
@@ -142,6 +149,7 @@ export class InputManager {
     event.preventDefault();
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
+    this.hasPointerPosition = true;
     if (this.player.canAcceptInput && !this.realms.isTransitioning && !this.realms.isCollapsing) {
       this.issueMovementCommand(performance.now(), true);
     }
@@ -172,7 +180,10 @@ export class InputManager {
     if (this.chainExecution.handleKeyDown(event)) return;
     if (event.key.toUpperCase() === "Q") {
       event.preventDefault();
-      if (!event.repeat) this.combat.tryArcSlash();
+      if (!event.repeat) this.combat.tryArcSlashAtPointer(
+        this.hasPointerPosition ? this.lastClientX : null,
+        this.hasPointerPosition ? this.lastClientY : null,
+      );
       return;
     }
     if (this.abilities.handleKeyDown(event)) return;
@@ -242,7 +253,8 @@ export class InputManager {
 
     const target = surfaceHit.pickedPoint.clone();
     if (this.lastIssuedPoint && planarDistanceSquared(this.lastIssuedPoint, target) <= DESTINATION_EPSILON_SQUARED) return false;
-    if (!this.player.setDestination(target)) return false;
+    const surface = surfaceHit.pickedMesh?.metadata?.movementSurface as MovementSurface | undefined;
+    if (!surface || !this.player.setDestination(target, surface)) return false;
 
     this.lastIssuedPoint = target;
     this.movementCommands += 1;

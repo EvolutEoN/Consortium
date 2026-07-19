@@ -326,7 +326,8 @@ export class AbilityController {
       this.targetReticle.setEnabled(false);
       return;
     }
-    this.targetReticle.position.set(hit.pickedPoint.x, hit.pickedPoint.y + .09, hit.pickedPoint.z);
+    const reticlePoint = this.blinkCandidate.point ?? hit.pickedPoint;
+    this.targetReticle.position.set(reticlePoint.x, reticlePoint.y + .09, reticlePoint.z);
     const valid = this.blinkCandidate.point !== null && this.blinkCandidate.reason === null;
     this.targetMaterial.emissiveColor.set(valid ? .32 : 1, valid ? 1 : .22, valid ? .72 : .25);
     this.targetReticle.setEnabled(true);
@@ -353,7 +354,7 @@ export class AbilityController {
 
   private resolveBlinkCandidate(hit: PickingInfo | null): BlinkCandidate {
     if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return { point: null, reason: "INVALID TARGET" };
-    const route = this.routes.resolve(this.player.position, hit.pickedPoint, BLINK_RANGE);
+    const route = this.routes.resolveTeleportEndpoint(this.player.position, hit.pickedPoint, BLINK_RANGE);
     if (!route.point) return { point: null, reason: "NO SAFE BLINK PATH" };
     if (!this.fogOfWar.isWorldPositionVisible(route.point, this.realms.realm)) return { point: null, reason: "AREA NOT VISIBLE" };
     return { point: route.point, reason: null };

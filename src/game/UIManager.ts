@@ -58,7 +58,7 @@ export class UIManager {
       <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
       <div class="objective">OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — 0 / 5</div>
       <div class="health">HEALTH <span>100</span></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
-      <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>00:30</strong></div>
+      <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
       <div class="debug hidden"></div>
       <canvas class="minimap hidden" width="200" height="260" role="img" aria-label="Level minimap, Main Realm, north up"></canvas>
       <div class="stabilized hidden"><h1>FOREST STABILIZED</h1><p>THE EXIT PLATE IS NOW ACTIVE</p></div>
@@ -228,7 +228,7 @@ export class UIManager {
     this.tornTimer.classList.toggle("hidden", !visible);
     this.tornTimer.classList.toggle("urgent", visible && remaining <= 10_000);
     this.tornTimer.classList.toggle("critical", visible && remaining <= 5_000);
-    this.tornTimerValue.textContent = visible ? clockTime(remaining) : "00:30";
+    this.tornTimerValue.textContent = visible ? clockTime(remaining) : "01:00";
   }
   playRealmCollapseEffect(durationMs = 950) {
     window.clearTimeout(this.collapseTimer);

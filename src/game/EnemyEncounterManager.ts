@@ -3,20 +3,18 @@ import type { Scene } from "@babylonjs/core";
 import type { DifficultySettings } from "./DifficultyConfig";
 import {
   AMBIENT_GROUP_MEMBER_SPACING,
-  AMBIENT_GROUP_MINIMUM_SEPARATION,
-  AMBIENT_GROUP_PLATE_CLEARANCE,
-  AMBIENT_GROUP_PLAYER_CLEARANCE,
-  AMBIENT_GROUP_SIZES,
-  AMBIENT_GROUP_TREE_CLEARANCE,
-  AMBIENT_GROUPS_PER_REALM,
   AMBIENT_SPAWN_ATTEMPTS,
-  GROUP_COMPOSITION,
+  AMBIENT_ZONE_RESPAWN_MS,
+  AMBIENT_ZONE_RESPAWN_RETRY_MS,
+  ENEMY_COLLISION_RADIUS,
   GUARDIAN_COMPOSITION,
+  GUARDIAN_GROUP_ALERT_RADIUS,
   GUARDIAN_RING_MAXIMUM_RADIUS,
   GUARDIAN_RING_MINIMUM_RADIUS,
 } from "./EnemyConfig";
 import type { EnemyType } from "./EnemyConfig";
 import type { RealmName, TreeSite } from "./ForestMap";
+import type { EnemySpawnZone } from "./Level1Loader";
 import type { RealmManager } from "./RealmManager";
 import {
   EnemyController,
@@ -59,6 +57,11 @@ export type EnemyArcDamageResult = {
   killCount: number;
 };
 
+export type CombatAssistCandidate = {
+  enemyId: string;
+  position: Vector3;
+};
+
 export type NearbyGuardianInfo = {
   treeId: string;
   encounterId: string;
@@ -78,6 +81,8 @@ export type EnemyEncounterDebugSnapshot = {
   enemyTypes: EnemyType[];
   alive: number;
   origins: [number, number, number][];
+  zoneId?: string;
+  respawnDeadline?: number;
 };
 
 type EnemyEncounter = {
@@ -89,11 +94,14 @@ type EnemyEncounter = {
   enemies: EnemyController[];
   alerted: boolean;
   cleared: boolean;
+  zone?: EnemySpawnZone;
+  respawnDeadline: number | null;
 };
 
 const REALMS: readonly RealmName[] = ["MAIN", "TORN"];
 const GUARDIAN_PLACEMENT_ATTEMPTS = 180;
 const GUARDIAN_MEMBER_ATTEMPTS = 10;
+const PLACEMENT_REPAIR_INTERVAL_MS = 1_500;
 
 export class EnemyEncounterManager {
   private readonly encounters = new Map<string, EnemyEncounter>();
@@ -106,6 +114,8 @@ export class EnemyEncounterManager {
   private kills = 0;
   private levelComplete = false;
   private disposed = false;
+  private nextPlacementRepairAt = 0;
+  private readonly placementRepairWarnings = new Set<string>();
 
   constructor(
     private readonly scene: Scene,
@@ -115,14 +125,14 @@ export class EnemyEncounterManager {
     private readonly getPlayerPosition: () => Vector3,
   ) {
     try {
-      // Guardian positions are authored-tree constrained, so reserve them first.
-      // Torn ambient groups can then enforce the same inter-encounter clearance
-      // without making a required guardian ring depend on random spawn order.
+      // Guardian positions are tree-constrained, so reserve them before filling
+      // authored Torn zones. Ambient encounters never fall back outside a zone.
       this.realms.withRealmSurfaceQueries("TORN", () => this.createGuardianEncounters());
       for (const realm of REALMS) {
         this.realms.withRealmSurfaceQueries(realm, () => this.createAmbientEncounters(realm));
       }
       this.validateGeneratedEncounters();
+      this.nextPlacementRepairAt = performance.now() + PLACEMENT_REPAIR_INTERVAL_MS;
     } catch (error) {
       this.dispose();
       throw error;
@@ -141,6 +151,13 @@ export class EnemyEncounterManager {
 
   get activeProjectileCount() { return this.projectiles.length; }
   get totalKills() { return this.kills; }
+
+  getCombatAssistCandidates(origin: Vector3, maximumRange: number): CombatAssistCandidate[] {
+    return this.getRealmEnemies(this.realms.realm)
+      .filter((enemy) => enemy.isAlive && !enemy.isDying && !enemy.isReserved)
+      .filter((enemy) => planarDistance(origin, enemy.position) <= maximumRange)
+      .map((enemy) => ({ enemyId: enemy.id, position: enemy.position }));
+  }
 
   getChainCandidates(origin: Vector3, maximumRange: number) {
     return this.getRealmEnemies(this.realms.realm)
@@ -198,14 +215,26 @@ export class EnemyEncounterManager {
     if (this.disposed || this.levelComplete) return;
     const activeRealm = this.realms.realm;
     const playerPosition = this.getPlayerPosition().clone();
+    if (now >= this.nextPlacementRepairAt) {
+      this.nextPlacementRepairAt = now + PLACEMENT_REPAIR_INTERVAL_MS;
+      this.repairInvalidPlacements();
+    }
 
     for (const encounter of this.encounters.values()) {
+      if (encounter.kind === "AMBIENT"
+        && encounter.respawnDeadline !== null
+        && now >= encounter.respawnDeadline) {
+        this.respawnAmbientEncounter(encounter, now);
+      }
       if (encounter.realm !== activeRealm) continue;
       const alive = encounter.enemies.filter((enemy) => enemy.isAlive);
+      const guardianApproached = encounter.kind === "GUARDIAN"
+        && planarDistance(playerPosition, encounter.centre) <= GUARDIAN_GROUP_ALERT_RADIUS
+        && alive.some((enemy) => this.realms.hasClearCollisionLine(enemy.position, playerPosition, encounter.realm));
       if (!this.player.isDead
         && !encounter.cleared
         && !encounter.alerted
-        && alive.some((enemy) => enemy.detectsPlayer(playerPosition))) {
+        && (guardianApproached || alive.some((enemy) => enemy.detectsPlayer(playerPosition)))) {
         encounter.alerted = true;
       }
       const withinLeash = !this.player.isDead
@@ -273,12 +302,60 @@ export class EnemyEncounterManager {
     };
   }
 
+  damageEnemiesAlongSegment(
+    previous: Vector3,
+    current: Vector3,
+    halfWidth: number,
+    damage: number,
+    ignoredEnemyIds: ReadonlySet<string>,
+    now: number,
+  ): EnemyArcDamageResult {
+    if (this.disposed || this.levelComplete || damage <= 0 || halfWidth <= 0) {
+      return { hits: [], hitCount: 0, killCount: 0 };
+    }
+    const hits: EnemyHitResult[] = [];
+    for (const enemy of this.getRealmEnemies(this.realms.realm)) {
+      if (!enemy.isAlive || ignoredEnemyIds.has(enemy.id)) continue;
+      if (planarDistanceToSegment(enemy.position, previous, current) > halfWidth) continue;
+      const result = enemy.takeDamage(damage, now);
+      if (!result) continue;
+      hits.push(result);
+      const encounter = this.requireEncounter(result.encounterId);
+      encounter.alerted = true;
+      this.events.push({ type: "enemy-hit", hit: result });
+      if (result.killed) this.registerKill(encounter, result, now);
+    }
+    return {
+      hits,
+      hitCount: hits.length,
+      killCount: hits.filter((hit) => hit.killed).length,
+    };
+  }
+
   isGuardianCleared(treeId: string) {
     return this.requireGuardianEncounter(treeId).cleared;
   }
 
   guardianRemaining(treeId: string) {
     return this.requireGuardianEncounter(treeId).enemies.filter((enemy) => enemy.isAlive).length;
+  }
+
+  onTornRealmEntered(isTreeCleansed: (treeId: string) => boolean) {
+    if (this.disposed || this.levelComplete) return;
+    for (const [treeId, encounter] of this.guardianEncounters) {
+      if (isTreeCleansed(treeId)) continue;
+      const treeIndex = this.realms.treeSites.findIndex((tree) => tree.name === treeId);
+      if (treeIndex < 0) throw new Error(`Missing authored Ancient Tree site for guardian encounter ${treeId}.`);
+      const tree = this.realms.treeSites[treeIndex];
+      const origins = this.realms.withRealmSurfaceQueries("TORN", () => (
+        this.generateGuardianOrigins(tree, treeIndex, encounter.id)
+      ));
+      this.clearProjectilesForEncounter(encounter.id);
+      encounter.alerted = false;
+      encounter.cleared = false;
+      encounter.respawnDeadline = null;
+      encounter.enemies.forEach((enemy, index) => enemy.respawnAt(origins[index]));
+    }
   }
 
   takeEvents() {
@@ -347,6 +424,8 @@ export class EnemyEncounterManager {
       enemyTypes: encounter.enemies.map((enemy) => enemy.type),
       alive: encounter.enemies.filter((enemy) => enemy.isAlive).length,
       origins: encounter.enemies.map((enemy) => vectorTuple(enemy.origin)),
+      zoneId: encounter.zone?.id,
+      respawnDeadline: encounter.respawnDeadline ?? undefined,
     }));
   }
 
@@ -362,82 +441,77 @@ export class EnemyEncounterManager {
   }
 
   private createAmbientEncounters(realm: RealmName) {
-    const existingCentres = [...this.encounters.values()]
-      .filter((encounter) => encounter.realm === realm)
-      .map((encounter) => encounter.centre.clone());
-    for (let groupIndex = 0; groupIndex < AMBIENT_GROUPS_PER_REALM; groupIndex += 1) {
-      const size = AMBIENT_GROUP_SIZES[Math.floor(Math.random() * AMBIENT_GROUP_SIZES.length)];
-      const composition = GROUP_COMPOSITION[size];
-      let generated: { centre: Vector3; origins: Vector3[] } | null = null;
-      for (let attempt = 0; attempt < AMBIENT_SPAWN_ATTEMPTS; attempt += 1) {
-        generated = this.tryGenerateAmbientGroup(realm, composition.length, existingCentres);
-        if (generated) break;
-      }
-      if (!generated) {
+    const zones = this.realms.getEnemySpawnZones(realm);
+    if (!zones.length) {
+      throw new Error(
+        `${realm} Realm has no authored enemy Spawn Zones. Expected Spawn_<RangedCount>_Ranged_<MeleeCount>_Melee_<ZoneIndex>.`,
+      );
+    }
+    for (const zone of zones) {
+      const composition = zoneComposition(zone);
+      const origins = this.generateAmbientOrigins(zone, composition.length);
+      if (!origins) {
         throw new Error(
-          `Enemy encounter generation failed: could not place ambient ${realm} group ${groupIndex + 1} after ${AMBIENT_SPAWN_ATTEMPTS} attempts.`,
+          `Authored enemy Spawn Zone ${zone.realm}:${zone.id} (${zone.sourceName}) cannot safely fit ${composition.length} requested enemies.`,
         );
       }
       const encounter = this.createEncounter(
-        `ambient-${realm.toLowerCase()}-${groupIndex + 1}`,
+        `ambient-${realm.toLowerCase()}-zone-${zone.id}`,
         "AMBIENT",
         realm,
         composition,
-        generated.origins,
-        generated.centre,
+        origins,
+        zone.centre,
+        undefined,
+        zone,
       );
+      if (this.encounters.has(encounter.id)) {
+        for (const enemy of encounter.enemies) {
+          this.enemyById.delete(enemy.id);
+          enemy.dispose();
+        }
+        throw new Error(`Duplicate authored ${realm} enemy Spawn Zone ID ${zone.id}.`);
+      }
       this.encounters.set(encounter.id, encounter);
-      existingCentres.push(generated.centre.clone());
     }
   }
 
-  private tryGenerateAmbientGroup(realm: RealmName, count: number, existingCentres: Vector3[]) {
-    const bounds = this.realms.getGroundBounds(realm);
-    const edgeMargin = AMBIENT_GROUP_MEMBER_SPACING * 1.5;
-    const width = bounds.max.x - bounds.min.x - edgeMargin * 2;
-    const depth = bounds.max.z - bounds.min.z - edgeMargin * 2;
-    if (width <= 0 || depth <= 0) return null;
-    const centre = new Vector3(
-      bounds.min.x + edgeMargin + Math.random() * width,
-      bounds.max.y + 4,
-      bounds.min.z + edgeMargin + Math.random() * depth,
-    );
-    if (!this.isAmbientPositionClear(centre, existingCentres)) return null;
-
-    const rotation = Math.random() * Math.PI * 2;
-    const offsets = formationOffsets(count, rotation);
-    const origins: Vector3[] = [];
-    for (const offset of offsets) {
-      const candidate = centre.add(offset);
-      const landing = this.realms.resolveEnemyLanding(candidate, realm);
-      if (!landing || landing.kind !== "ground" && landing.kind !== "path") return null;
-      const position = landing.playerPosition;
-      if (!this.isInsideBounds(position, bounds, .55)
-        || !this.isAmbientPositionClear(position, existingCentres)
-        || origins.some((other) => planarDistance(other, position) < AMBIENT_GROUP_MEMBER_SPACING * .72)) {
-        return null;
-      }
-      origins.push(position.clone());
-    }
-    const resolvedCentre = averagePosition(origins);
-    if (existingCentres.some((other) => planarDistance(other, resolvedCentre) < AMBIENT_GROUP_MINIMUM_SEPARATION)) {
+  private generateAmbientOrigins(
+    zone: EnemySpawnZone,
+    count: number,
+    ignoredEncounterId?: string,
+  ): Vector3[] | null {
+    const width = zone.bounds.max.x - zone.bounds.min.x;
+    const depth = zone.bounds.max.z - zone.bounds.min.z;
+    if (width <= ENEMY_COLLISION_RADIUS * 2 || depth <= ENEMY_COLLISION_RADIUS * 2) {
       return null;
     }
-    return { centre: resolvedCentre, origins };
-  }
-
-  private isAmbientPositionClear(position: Vector3, existingCentres: Vector3[]) {
-    if (planarDistance(position, this.realms.mainSpawnPosition) < AMBIENT_GROUP_PLAYER_CLEARANCE) return false;
-    if (planarDistance(position, this.realms.getExitPlatePosition("MAIN")) < AMBIENT_GROUP_PLATE_CLEARANCE) return false;
-    if (this.realms.anchors.some((anchor) => (
-      planarDistance(position, anchor.position) < Math.max(AMBIENT_GROUP_PLATE_CLEARANCE, anchor.radius + 2)
-    ))) return false;
-    if (this.realms.treeSites.some((tree) => (
-      planarDistance(position, tree) < Math.max(AMBIENT_GROUP_TREE_CLEARANCE, tree.trunkWidth * .5 + 2)
-    ))) return false;
-    return !existingCentres.some((other) => (
-      planarDistance(position, other) < AMBIENT_GROUP_MINIMUM_SEPARATION - AMBIENT_GROUP_MEMBER_SPACING
-    ));
+    const origins: Vector3[] = [];
+    const seed = stableTextSeed(`${zone.realm}:${zone.id}:${zone.sourceName}`);
+    for (let memberIndex = 0; memberIndex < count; memberIndex += 1) {
+      let origin: Vector3 | null = null;
+      for (let attempt = 0; attempt < AMBIENT_SPAWN_ATTEMPTS; attempt += 1) {
+        const sampleIndex = 1 + seed + memberIndex * AMBIENT_SPAWN_ATTEMPTS + attempt;
+        const candidate = new Vector3(
+          zone.bounds.min.x + halton(sampleIndex, 2) * width,
+          zone.centre.y + 4,
+          zone.bounds.min.z + halton(sampleIndex, 3) * depth,
+        );
+        const landing = this.realms.resolveEnemyLanding(candidate, zone.realm, ENEMY_COLLISION_RADIUS);
+        if (!landing || landing.kind !== "ground" && landing.kind !== "path") continue;
+        const position = landing.playerPosition;
+        if (!this.realms.isPositionInsideEnemyZone(position, zone, ENEMY_COLLISION_RADIUS)
+          || this.realms.isBlockerOccupied(position, zone.realm, ENEMY_COLLISION_RADIUS)
+          || !this.isEnemyPlacementClear(position, zone.realm, origins, ignoredEncounterId)) continue;
+        origin = position.clone();
+        break;
+      }
+      if (!origin) {
+        return null;
+      }
+      origins.push(origin);
+    }
+    return origins;
   }
 
   private createGuardianEncounters() {
@@ -457,7 +531,7 @@ export class EnemyEncounterManager {
     }
   }
 
-  private generateGuardianOrigins(tree: TreeSite, treeIndex: number) {
+  private generateGuardianOrigins(tree: TreeSite, treeIndex: number, ignoredEncounterId?: string) {
     const bounds = this.realms.getGroundBounds("TORN");
     const treeCentre = new Vector3(tree.x, tree.y + 4, tree.z);
     for (let attempt = 0; attempt < GUARDIAN_PLACEMENT_ATTEMPTS; attempt += 1) {
@@ -477,13 +551,14 @@ export class EnemyEncounterManager {
             0,
             Math.sin(sectorAngle + jitter) * radius,
           ));
-          const landing = this.realms.resolveEnemyLanding(candidate, "TORN");
-          if (!landing || landing.kind === "pit") continue;
+          const landing = this.realms.resolveEnemyLanding(candidate, "TORN", ENEMY_COLLISION_RADIUS);
+          if (!landing || landing.kind !== "ground" && landing.kind !== "path") continue;
           const position = landing.playerPosition;
           const treeClearance = Math.max(GUARDIAN_RING_MINIMUM_RADIUS - .6, tree.trunkWidth * .5 + 1.35);
           if (!this.isInsideBounds(position, bounds, .5)
             || planarDistance(position, tree) < treeClearance
-            || origins.some((other) => planarDistance(other, position) < AMBIENT_GROUP_MEMBER_SPACING * .72)) {
+            || this.realms.isBlockerOccupied(position, "TORN", ENEMY_COLLISION_RADIUS)
+            || !this.isEnemyPlacementClear(position, "TORN", origins, ignoredEncounterId)) {
             continue;
           }
           member = position.clone();
@@ -510,6 +585,7 @@ export class EnemyEncounterManager {
     origins: Vector3[],
     centre: Vector3,
     guardianTreeId?: string,
+    zone?: EnemySpawnZone,
   ): EnemyEncounter {
     if (composition.length !== origins.length) {
       throw new Error(`${id} has ${composition.length} enemy roles but ${origins.length} valid origins.`);
@@ -523,6 +599,8 @@ export class EnemyEncounterManager {
       enemies: [],
       alerted: false,
       cleared: false,
+      zone,
+      respawnDeadline: null,
     };
     encounter.enemies = composition.map((type, index) => {
       const enemy = new EnemyController(this.scene, this.realms, {
@@ -544,7 +622,14 @@ export class EnemyEncounterManager {
   private registerKill(encounter: EnemyEncounter, hit: EnemyHitResult, now: number) {
     this.kills += 1;
     this.events.push({ type: "enemy-killed", hit, totalKills: this.kills });
-    if (encounter.kind !== "GUARDIAN") return;
+    if (encounter.kind === "AMBIENT") {
+      if (encounter.enemies.some((enemy) => enemy.isAlive) || encounter.respawnDeadline !== null) return;
+      encounter.alerted = false;
+      encounter.cleared = true;
+      encounter.respawnDeadline = now + AMBIENT_ZONE_RESPAWN_MS;
+      this.clearProjectilesForEncounter(encounter.id);
+      return;
+    }
 
     const treeId = encounter.guardianTreeId;
     if (!treeId) throw new Error(`Guardian encounter ${encounter.id} is missing its authored Tree ID.`);
@@ -564,6 +649,141 @@ export class EnemyEncounterManager {
     this.clearProjectilesForEncounter(encounter.id);
     this.realms.restoreTornRealmDuration(now);
     this.events.push({ type: "guardian-cleared", treeId });
+  }
+
+  private respawnAmbientEncounter(encounter: EnemyEncounter, now: number) {
+    const zone = encounter.zone;
+    if (encounter.kind !== "AMBIENT" || !zone) {
+      throw new Error(`Ambient encounter ${encounter.id} is missing its authored Spawn Zone.`);
+    }
+    const origins = this.realms.withRealmSurfaceQueries(encounter.realm, () => (
+      this.generateAmbientOrigins(zone, encounter.enemies.length)
+    ));
+    if (!origins) {
+      // The authored zone was validated at startup. A later failure is
+      // transient occupancy (player or another encounter), so keep the group
+      // dead and retry without duplicating enemies or crashing the frame loop.
+      encounter.respawnDeadline = now + AMBIENT_ZONE_RESPAWN_RETRY_MS;
+      return;
+    }
+    this.clearProjectilesForEncounter(encounter.id);
+    encounter.enemies.forEach((enemy, index) => enemy.respawnAt(origins[index]));
+    encounter.centre.copyFrom(zone.centre);
+    encounter.alerted = false;
+    encounter.cleared = false;
+    encounter.respawnDeadline = null;
+  }
+
+  private repairInvalidPlacements() {
+    for (const encounter of this.encounters.values()) {
+      // Chain Execution owns reserved enemies until it releases them. Deferring
+      // a rare placement repair avoids moving a target during that sequence.
+      if (encounter.enemies.some((enemy) => enemy.isReserved)) continue;
+      const storedOriginsValid = this.areStoredOriginsValid(encounter);
+      const hasInvalidLivingPosition = encounter.enemies.some((enemy) => (
+        enemy.isAlive && !this.isLivingEnemyPositionValid(enemy)
+      ));
+      if (storedOriginsValid && !hasInvalidLivingPosition) continue;
+
+      const origins = this.tryRegenerateEncounterOrigins(encounter);
+      if (!origins) continue;
+      const relocateLivingGroup = hasInvalidLivingPosition;
+      encounter.enemies.forEach((enemy, index) => {
+        enemy.repairPlacement(origins[index], relocateLivingGroup && enemy.isAlive);
+      });
+      this.placementRepairWarnings.delete(encounter.id);
+    }
+  }
+
+  private areStoredOriginsValid(encounter: EnemyEncounter) {
+    const minimumSpacing = AMBIENT_GROUP_MEMBER_SPACING * .72;
+    for (let index = 0; index < encounter.enemies.length; index += 1) {
+      const origin = encounter.enemies[index].origin;
+      for (let otherIndex = index + 1; otherIndex < encounter.enemies.length; otherIndex += 1) {
+        if (planarDistance(origin, encounter.enemies[otherIndex].origin) < minimumSpacing) return false;
+      }
+      if (!this.realms.isEnemySpawnPositionClear(origin, encounter.realm, ENEMY_COLLISION_RADIUS)) return false;
+      if (encounter.kind === "AMBIENT") {
+        if (!encounter.zone
+          || !this.realms.isPositionInsideEnemyZone(origin, encounter.zone, ENEMY_COLLISION_RADIUS)) return false;
+        continue;
+      }
+      const tree = this.guardianTreeForEncounter(encounter);
+      const distance = planarDistance(origin, tree);
+      if (distance < GUARDIAN_RING_MINIMUM_RADIUS - .05
+        || distance > GUARDIAN_RING_MAXIMUM_RADIUS + .05) return false;
+    }
+    return true;
+  }
+
+  private isLivingEnemyPositionValid(enemy: EnemyController) {
+    const position = enemy.position;
+    const landing = this.realms.resolveEnemyLanding(position, enemy.realm, ENEMY_COLLISION_RADIUS);
+    return landing !== null
+      && !this.realms.isBlockerOccupied(position, enemy.realm, ENEMY_COLLISION_RADIUS)
+      && Math.abs(position.y - landing.playerPosition.y) <= .18;
+  }
+
+  private tryRegenerateEncounterOrigins(encounter: EnemyEncounter) {
+    let origins: Vector3[] | null = null;
+    try {
+      if (encounter.kind === "AMBIENT") {
+        const zone = encounter.zone;
+        if (!zone) return null;
+        origins = this.realms.withRealmSurfaceQueries(encounter.realm, () => (
+          this.generateAmbientOrigins(zone, encounter.enemies.length, encounter.id)
+        ));
+      } else {
+        const tree = this.guardianTreeForEncounter(encounter);
+        const treeIndex = this.realms.treeSites.findIndex((candidate) => candidate.name === tree.name);
+        origins = this.realms.withRealmSurfaceQueries("TORN", () => (
+          this.generateGuardianOrigins(tree, treeIndex, encounter.id)
+        ));
+      }
+    } catch (error) {
+      this.warnPlacementRepair(encounter, error);
+      return null;
+    }
+    if (!origins || origins.length !== encounter.enemies.length) {
+      this.warnPlacementRepair(encounter, "no safe same-encounter placement is currently available");
+      return null;
+    }
+    return origins;
+  }
+
+  private guardianTreeForEncounter(encounter: EnemyEncounter) {
+    const treeId = encounter.guardianTreeId;
+    const tree = treeId ? this.realms.treeSites.find((candidate) => candidate.name === treeId) : undefined;
+    if (!tree) throw new Error(`Guardian encounter ${encounter.id} has no matching authored Ancient Tree.`);
+    return tree;
+  }
+
+  private warnPlacementRepair(encounter: EnemyEncounter, reason: unknown) {
+    if (this.placementRepairWarnings.has(encounter.id)) return;
+    this.placementRepairWarnings.add(encounter.id);
+    console.warn(
+      `Enemy placement repair deferred for ${encounter.id}:`,
+      reason instanceof Error ? reason.message : reason,
+    );
+  }
+
+  private isEnemyPlacementClear(
+    position: Vector3,
+    realm: RealmName,
+    localOrigins: readonly Vector3[],
+    ignoredEncounterId?: string,
+  ) {
+    const minimumSpacing = AMBIENT_GROUP_MEMBER_SPACING * .72;
+    if (localOrigins.some((other) => planarDistance(other, position) < minimumSpacing)) return false;
+    if (this.realms.realm === realm
+      && planarDistance(this.getPlayerPosition(), position) < ENEMY_COLLISION_RADIUS * 2) return false;
+    for (const encounter of this.encounters.values()) {
+      if (encounter.realm !== realm || encounter.id === ignoredEncounterId) continue;
+      if (encounter.enemies.some((enemy) => (
+        enemy.isAlive && planarDistance(enemy.position, position) < minimumSpacing
+      ))) return false;
+    }
+    return this.realms.isEnemySpawnPositionClear(position, realm, ENEMY_COLLISION_RADIUS);
   }
 
   private spawnProjectile(launch: EnemyProjectileLaunch, now: number) {
@@ -626,19 +846,22 @@ export class EnemyEncounterManager {
       const ambient = [...this.encounters.values()].filter((encounter) => (
         encounter.kind === "AMBIENT" && encounter.realm === realm
       ));
-      if (ambient.length !== AMBIENT_GROUPS_PER_REALM) {
-        throw new Error(`Expected ${AMBIENT_GROUPS_PER_REALM} ${realm} ambient groups, generated ${ambient.length}.`);
+      const zones = this.realms.getEnemySpawnZones(realm);
+      if (ambient.length !== zones.length) {
+        throw new Error(`Expected ${zones.length} authored ${realm} ambient zones, generated ${ambient.length} encounters.`);
       }
       for (const encounter of ambient) {
-        const size = encounter.enemies.length as (typeof AMBIENT_GROUP_SIZES)[number];
-        const expected = GROUP_COMPOSITION[size];
-        if (!expected || expected.some((type, index) => encounter.enemies[index]?.type !== type)) {
+        const zone = encounter.zone;
+        if (!zone) throw new Error(`Ambient encounter ${encounter.id} is missing its authored Spawn Zone.`);
+        const expected = zoneComposition(zone);
+        if (expected.length !== encounter.enemies.length
+          || expected.some((type, index) => encounter.enemies[index]?.type !== type)) {
           throw new Error(`Ambient encounter ${encounter.id} has an invalid enemy composition.`);
         }
-        for (const other of this.encounters.values()) {
-          if (other.id === encounter.id || other.realm !== realm) continue;
-          if (planarDistance(encounter.centre, other.centre) < AMBIENT_GROUP_MINIMUM_SEPARATION) {
-            throw new Error(`Ambient encounter ${encounter.id} is too close to ${other.id}.`);
+        for (const enemy of encounter.enemies) {
+          if (!this.realms.isPositionInsideEnemyZone(enemy.origin, zone, ENEMY_COLLISION_RADIUS)
+            || !this.realms.isEnemySpawnPositionClear(enemy.origin, realm, ENEMY_COLLISION_RADIUS)) {
+            throw new Error(`Ambient encounter ${encounter.id} has an origin outside its safe authored zone footprint.`);
           }
         }
       }
@@ -656,23 +879,53 @@ export class EnemyEncounterManager {
   }
 }
 
-function formationOffsets(count: number, rotation: number) {
-  if (count < 2) return [Vector3.Zero()];
-  const radius = Math.max(AMBIENT_GROUP_MEMBER_SPACING * .72, AMBIENT_GROUP_MEMBER_SPACING / (2 * Math.sin(Math.PI / count)));
-  return Array.from({ length: count }, (_, index) => {
-    const angle = rotation + index / count * Math.PI * 2;
-    return new Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-  });
+function zoneComposition(zone: EnemySpawnZone): EnemyType[] {
+  return [
+    ...Array.from({ length: zone.meleeCount }, () => "MELEE" as const),
+    ...Array.from({ length: zone.rangedCount }, () => "RANGED" as const),
+  ];
 }
 
-function averagePosition(positions: Vector3[]) {
-  const result = Vector3.Zero();
-  for (const position of positions) result.addInPlace(position);
-  return result.scale(1 / Math.max(1, positions.length));
+function stableTextSeed(value: string) {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) >>> 0;
+  }
+  return hash % 997;
+}
+
+function halton(index: number, base: number) {
+  let value = 0;
+  let fraction = 1 / base;
+  let remaining = Math.max(1, index);
+  while (remaining > 0) {
+    value += fraction * (remaining % base);
+    remaining = Math.floor(remaining / base);
+    fraction /= base;
+  }
+  return value;
 }
 
 function planarDistance(a: { x: number; z: number }, b: { x: number; z: number }) {
   return Math.hypot(a.x - b.x, a.z - b.z);
+}
+
+function planarDistanceToSegment(
+  point: { x: number; z: number },
+  start: { x: number; z: number },
+  end: { x: number; z: number },
+) {
+  const segmentX = end.x - start.x;
+  const segmentZ = end.z - start.z;
+  const segmentLengthSquared = segmentX * segmentX + segmentZ * segmentZ;
+  if (segmentLengthSquared <= .000001) return planarDistance(point, start);
+  const projection = Math.max(0, Math.min(1,
+    ((point.x - start.x) * segmentX + (point.z - start.z) * segmentZ) / segmentLengthSquared,
+  ));
+  return Math.hypot(
+    point.x - (start.x + segmentX * projection),
+    point.z - (start.z + segmentZ * projection),
+  );
 }
 
 function chainTargetOrder(origin: Vector3, left: EnemyController, right: EnemyController) {

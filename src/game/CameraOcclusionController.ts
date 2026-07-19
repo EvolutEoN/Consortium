@@ -27,6 +27,8 @@ type MeshOcclusionState = {
   kind: "mesh";
   key: string;
   meshes: AbstractMesh[];
+  baseVisibility: Map<AbstractMesh, number>;
+  lastAppliedVisibility: Map<AbstractMesh, number>;
   current: number;
   lastSeenAt: number;
 };
@@ -54,7 +56,11 @@ export class CameraOcclusionController {
     private readonly camera: Camera,
     private readonly registry: LevelOcclusionRegistry,
   ) {
-    for (const group of registry.ancientTrees) this.meshGroups.set(group.id, group);
+    for (const group of registry.ancientTrees) {
+      const meshes = [...new Set(group.meshes)].filter((mesh) => !mesh.isDisposed());
+      for (const mesh of meshes) refreshImportedWorldBounds(mesh);
+      this.meshGroups.set(group.id, { ...group, meshes });
+    }
   }
 
   get activeFadeCount() {
@@ -89,14 +95,18 @@ export class CameraOcclusionController {
       const speed = target < state.current ? FADE_SPEED : RESTORE_SPEED;
       const next = state.current + (target - state.current) * (1 - Math.exp(-speed * deltaSeconds));
       const settled = Math.abs(next - target) < .0015 ? target : next;
-      if (Math.abs(settled - state.current) > .0001) {
-        state.current = settled;
-        if (state.kind === "thin") {
+      const visibilityChanged = Math.abs(settled - state.current) > .0001;
+      state.current = settled;
+      if (state.kind === "thin") {
+        if (visibilityChanged) {
           state.batch.colourData[state.index * 4 + 3] = settled;
           dirtyBatches.add(state.batch);
-        } else {
-          for (const mesh of state.meshes) mesh.visibility = settled;
         }
+      } else {
+        // Crystal fracture/restore also changes mesh.visibility. Treat any
+        // external write as the new visual baseline, then apply the camera
+        // fade as a multiplier so the two presentation systems do not fight.
+        this.applyMeshVisibility(state);
       }
       if (!stillObstructing && state.current === 1) removable.push(state.key);
     }
@@ -114,7 +124,10 @@ export class CameraOcclusionController {
         state.batch.colourData[state.index * 4 + 3] = 1;
         dirtyBatches.add(state.batch);
       } else {
-        for (const mesh of state.meshes) mesh.visibility = 1;
+        for (const mesh of state.meshes) {
+          if (mesh.isDisposed()) continue;
+          mesh.visibility = state.baseVisibility.get(mesh) ?? mesh.visibility;
+        }
       }
     }
     for (const batch of dirtyBatches) {
@@ -142,6 +155,8 @@ export class CameraOcclusionController {
     for (const group of this.meshGroups.values()) {
       if (group.realm !== realm) continue;
       const obstructs = rays.some(({ origin, end }) => group.meshes.some((mesh) => {
+        if (mesh.isDisposed() || !mesh.isEnabled() || !mesh.isVisible) return false;
+        mesh.computeWorldMatrix(true);
         const bounds = mesh.getBoundingInfo().boundingBox;
         return segmentIntersectsBox(origin, end, bounds.minimumWorld, bounds.maximumWorld);
       }));
@@ -192,15 +207,32 @@ export class CameraOcclusionController {
         kind: "mesh",
         key,
         meshes: registered?.meshes ?? [hitMesh],
+        baseVisibility: new Map(),
+        lastAppliedVisibility: new Map(),
         current: 1,
         lastSeenAt: now,
       };
+      for (const mesh of state.meshes) state.baseVisibility.set(mesh, mesh.visibility);
       this.states.set(key, state);
       this.fadesTriggered += 1;
     } else if (!state.meshes.includes(hitMesh) && !this.meshGroups.has(key)) {
       state.meshes.push(hitMesh);
+      state.baseVisibility.set(hitMesh, hitMesh.visibility);
     }
     state.lastSeenAt = now;
+  }
+
+  private applyMeshVisibility(state: MeshOcclusionState) {
+    for (const mesh of state.meshes) {
+      if (mesh.isDisposed()) continue;
+      const lastApplied = state.lastAppliedVisibility.get(mesh);
+      if (lastApplied === undefined || Math.abs(mesh.visibility - lastApplied) > .001) {
+        state.baseVisibility.set(mesh, Math.max(0, Math.min(1, mesh.visibility)));
+      }
+      const faded = (state.baseVisibility.get(mesh) ?? 1) * state.current;
+      mesh.visibility = faded;
+      state.lastAppliedVisibility.set(mesh, faded);
+    }
   }
 
   private makePlayerRays(playerPosition: Vector3) {
@@ -224,6 +256,12 @@ export class CameraOcclusionController {
       };
     });
   }
+}
+
+function refreshImportedWorldBounds(mesh: AbstractMesh) {
+  mesh.refreshBoundingInfo(false, false);
+  mesh.computeWorldMatrix(true);
+  mesh.getBoundingInfo().update(mesh.getWorldMatrix());
 }
 
 function intersectsTreeProxy(origin: Vector3, end: Vector3, proxy: SmallTreeOcclusionProxy) {

@@ -39,6 +39,10 @@ export class TreeCrystalPuzzle {
 
   getTree(treeId: string) { return this.trees.get(treeId); }
 
+  isTreeCleansed(treeId: string) {
+    return this.trees.get(treeId)?.isCleansed ?? false;
+  }
+
   nearestUncleansed(position: Vector3, radius: number) {
     let nearest: AncientTreeController | undefined;
     for (const tree of this.trees.values()) {

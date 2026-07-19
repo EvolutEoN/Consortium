@@ -26,6 +26,15 @@ export class AncientTreeController {
   constructor(readonly site: TreeSite, private readonly scene: Scene, private readonly realms: RealmManager) {
     this.id = site.name;
     const visual = realms.getAncientTreeVisual(site.name);
+    for (const treeMeshes of Object.values(visual.treeMeshes)) {
+      for (const mesh of treeMeshes) {
+        // The authored body remains the single visible collision shape. Camera
+        // fading changes only mesh visibility, so collision stays authoritative.
+        mesh.checkCollisions = true;
+        mesh.refreshBoundingInfo(false, false);
+        mesh.computeWorldMatrix(true);
+      }
+    }
     const sourceIndices = [...new Set([
       ...visual.crystalMeshes.MAIN.keys(),
       ...visual.crystalMeshes.TORN.keys(),
@@ -100,7 +109,7 @@ export class AncientTreeController {
     }
 
     this.correctlyBroken.add(index);
-    crystal.beginFracture(now);
+    crystal.beginFracture(now, this.realms.realm);
     this.hoveredIndex = null;
     if (!this.targetPattern.every((target) => this.correctlyBroken.has(target))) return "correct";
 
