@@ -2,7 +2,7 @@ import { Color3, Constants, Mesh, MeshBuilder, StandardMaterial, Vector3 } from 
 import type { Scene } from "@babylonjs/core";
 import type { AbilityController } from "./AbilityController";
 import {
-  BLINK_RANGE,
+  CHAIN_EXECUTION_RANGE,
   CHAIN_EXECUTION_CHAIN_DELAY_MS,
   CHAIN_EXECUTION_COOLDOWN_SECONDS,
   CHAIN_EXECUTION_HEAL_PER_KILL,
@@ -128,10 +128,10 @@ export class ChainExecutionController {
   }
 
   private beginRandomExecution(now: number, chained: boolean) {
-    const candidates = this.enemies.getChainCandidates(this.player.position, BLINK_RANGE)
+    const candidates = this.enemies.getChainCandidates(this.player.position, CHAIN_EXECUTION_RANGE)
       .map((enemy) => ({
         enemy,
-        route: this.routes.resolve(this.player.position, enemy.position, BLINK_RANGE, enemy.id),
+        route: this.routes.resolve(this.player.position, enemy.position, CHAIN_EXECUTION_RANGE, enemy.id),
       }))
       .filter(({ route }) => route.point !== null && route.reachedDestination);
 

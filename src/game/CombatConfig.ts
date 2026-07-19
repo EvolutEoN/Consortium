@@ -27,6 +27,7 @@ export const PLAYER_ENEMY_HIT_RADIUS = .72;
 export const PLAYER_HIT_FLASH_MS = 260;
 export const PLAYER_DEATH_RESPAWN_MS = 850;
 export const PLAYER_PIT_RESPAWN_MS = 2_000;
-export const EASY_PASSIVE_REGEN_PER_SECOND = .5;
-export const EASY_KILL_REGEN_PER_SECOND = 1;
+// Easy-mode recovery is deliberately slow: one point every four seconds.
+export const EASY_PASSIVE_REGEN_PER_SECOND = .25;
+export const EASY_KILL_REGEN_PER_SECOND = .25;
 export const EASY_KILL_REGEN_DURATION_MS = 5_000;

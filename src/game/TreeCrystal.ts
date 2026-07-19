@@ -135,9 +135,8 @@ export class TreeCrystal {
         }
       }
       if (mesh.material instanceof PBRMaterial) {
-        // Automatic transparency lets the shared camera-occlusion visibility
-        // fade affect these imported OPAQUE crystals while retaining their
-        // authored texture and scan emission at full visibility.
+        // Keep the imported crystal material opaque and depth-writing so it
+        // remains legible while the Ancient Tree body fades for the camera.
         mesh.material.transparencyMode = null;
         mesh.material.forceDepthWrite = true;
       }

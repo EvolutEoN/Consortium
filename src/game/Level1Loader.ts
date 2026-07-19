@@ -690,12 +690,8 @@ export class Level1Loader {
         crystalMeshes: { MAIN: mainTree.crystalMeshes, TORN: tornTree.crystalMeshes },
       });
       for (const prepared of [mainTree, tornTree]) {
-        const meshes = [
-          ...prepared.treeMeshes,
-          ...[...prepared.crystalMeshes.values()].flat(),
-        ];
         const id = `${prepared.realm}:ancient-tree:${treeName}`;
-        for (const mesh of meshes) {
+        for (const mesh of prepared.treeMeshes) {
           mesh.metadata = {
             ...(mesh.metadata ?? {}),
             cameraOccluder: true,
@@ -703,7 +699,17 @@ export class Level1Loader {
             occlusionId: id,
           };
         }
-        occluders.push({ id, realm: prepared.realm, meshes });
+        // Crystals must stay fully visible while their Ancient Tree fades so
+        // scan targets and puzzle feedback never disappear behind the camera.
+        for (const mesh of [...prepared.crystalMeshes.values()].flat()) {
+          mesh.metadata = {
+            ...(mesh.metadata ?? {}),
+            cameraOccluder: false,
+            occlusionKind: "ancient-tree",
+            occlusionId: id,
+          };
+        }
+        occluders.push({ id, realm: prepared.realm, meshes: prepared.treeMeshes });
       }
       alignment.push({
         name: `Anceint_Tree_${sourceId.toString().padStart(3, "0")}`,

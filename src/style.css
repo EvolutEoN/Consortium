@@ -25,6 +25,7 @@ body { margin: 0; overflow: hidden; }
 .loading.error { color: #ffb4b4; background: #16090df2; }
 .loading.hidden { display: none; }
 .ability-screen-fx { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
+.health-vignette { --health-danger-opacity: 0; position: absolute; inset: 0; z-index: 5; pointer-events: none; opacity: var(--health-danger-opacity); background: radial-gradient(circle at 0 0, #d91e3d99 0%, transparent 38%), radial-gradient(circle at 100% 0, #d91e3d99 0%, transparent 38%), radial-gradient(circle at 0 100%, #d91e3d99 0%, transparent 38%), radial-gradient(circle at 100% 100%, #d91e3d99 0%, transparent 38%); box-shadow: inset 0 0 12vw 2vw #9d132b88; transition: opacity .22s ease-out; }
 .blink-screen-fx { background: radial-gradient(circle at 50% 54%, #e9ffffe6 0%, #70f2ff8f 8%, #16bce83d 28%, transparent 62%); mix-blend-mode: screen; }
 .blink-screen-fx.active { animation: blink-screen .46s ease-out both; }
 .time-shift-screen-fx { overflow: hidden; background: radial-gradient(circle, transparent 28%, #3348c31e 58%, #111149a3 100%); box-shadow: inset 0 0 90px #5e72ff66; transition: opacity .16s ease; }
@@ -103,7 +104,7 @@ body { margin: 0; overflow: hidden; }
 .health-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font: 800 10px/1 ui-monospace, monospace; letter-spacing: .14em; }
 .health-header strong { color: #fff1f3; font-size: 13px; letter-spacing: .04em; }
 .health-track { height: 10px; overflow: hidden; border: 1px solid #e58a9588; background: #260e14; }
-.health-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #db3f57, #ff8a98); box-shadow: 0 0 14px #ff536faa; transition: width .15s ease-out; }
+.health-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #278f45, #66e489); box-shadow: 0 0 14px #4de576aa; transition: width .15s ease-out, background .22s ease-out, box-shadow .22s ease-out; }
 .torn-timer { position: absolute; left: 0; right: 0; top: 68px; width: 240px; margin: 0 auto; padding: 8px 12px 9px; display: flex; flex-direction: column; align-items: center; gap: 5px; border: 1px solid #c58bff99; background: #160d25e8; box-shadow: 0 0 18px #8d3bce2c; color: #e6d3ff; font-size: 10px; font-weight: 800; letter-spacing: .12em; transition: border-color .18s, background .18s, box-shadow .18s; }
 .torn-timer strong { color: #f5ecff; font: 800 24px/1 ui-monospace, monospace; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 .torn-timer.urgent { border-color: #ffc75ecc; background: #24170de8; box-shadow: 0 0 25px #ffb42f35; color: #ffe0a0; animation: torn-urgent 1s ease-in-out infinite; }

@@ -1,4 +1,4 @@
-export const BLINK_RANGE = 20;
+export const BLINK_RANGE = 25;
 export const BLINK_COOLDOWN_SECONDS = 10;
 export const BLINK_RANGE_PULSE_SECONDS = 2;
 
@@ -9,6 +9,7 @@ export const TIME_SHIFT_MIN_HOLD_SECONDS = .1;
 export const TIME_SHIFT_COOLDOWN_SECONDS = 30;
 
 export const CHAIN_EXECUTION_COOLDOWN_SECONDS = 45;
+export const CHAIN_EXECUTION_RANGE = 20;
 export const CHAIN_EXECUTION_MAX_KILLS = 10;
 export const CHAIN_EXECUTION_HEAL_PER_KILL = 4;
 export const CHAIN_EXECUTION_INITIAL_SPEED_MULTIPLIER = 5;

@@ -16,6 +16,7 @@ export class UIManager {
   private readonly message: HTMLElement;
   private readonly health: HTMLElement;
   private readonly healthFill: HTMLElement;
+  private readonly healthVignette: HTMLElement;
   private readonly shift: HTMLElement;
   private readonly blinkFx: HTMLElement;
   private readonly timeShiftFx: HTMLElement;
@@ -58,7 +59,7 @@ export class UIManager {
         </div>
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
-      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
+      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
       <div class="objective"></div>
       <div class="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
       <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
@@ -74,7 +75,7 @@ export class UIManager {
         ${abilityMarkup("E", "Time Shift", "↶", "Hold to rewind your position by up to five seconds.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
       </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
@@ -165,8 +166,14 @@ export class UIManager {
   setHealth(value: number, maximum = 100) {
     const safeMaximum = Math.max(1, maximum);
     const safeValue = Math.max(0, Math.min(safeMaximum, value));
+    const ratio = safeValue / safeMaximum;
+    const hue = Math.round(ratio * 120);
+    const danger = Math.pow(1 - ratio, 1.45) * .72;
     this.health.textContent = `${Math.ceil(safeValue)}`;
-    this.healthFill.style.width = `${safeValue / safeMaximum * 100}%`;
+    this.healthFill.style.width = `${ratio * 100}%`;
+    this.healthFill.style.background = `linear-gradient(90deg, hsl(${hue} 76% 39%), hsl(${Math.min(120, hue + 12)} 82% 57%))`;
+    this.healthFill.style.boxShadow = `0 0 14px hsl(${hue} 88% 52% / .66)`;
+    this.healthVignette.style.setProperty("--health-danger-opacity", danger.toFixed(3));
   }
   toggleDebug() { this.debug.classList.toggle("hidden"); }
   setDebug(text: string) { this.debug.textContent = text; }

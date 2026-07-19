@@ -21,9 +21,11 @@ export const DIFFICULTY_SETTINGS: Record<DifficultyId, DifficultySettings> = {
     description: "Recommended for learning the realm-shifting and Ancient Tree loop.",
     playerMaximumHealth: 100,
     meleeEnemyHealth: 3,
-    rangedEnemyHealth: 2,
-    meleeContactDamage: 2,
-    rangedProjectileDamage: 1,
+    rangedEnemyHealth: 3,
+    // Easy retains a light five-percent reduction while ranged attacks remain
+    // exactly half the melee damage.
+    meleeContactDamage: 3.8,
+    rangedProjectileDamage: 1.9,
     enemyMovementSpeedMultiplier: 1,
     enemyAggressionRadiusMultiplier: 1,
     enemyAttackCooldownMultiplier: 1,
