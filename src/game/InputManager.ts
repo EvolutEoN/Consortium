@@ -1,10 +1,12 @@
 import { Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { AbilityController } from "./AbilityController";
+import type { ChainExecutionController } from "./ChainExecutionController";
 import type { PlayerController } from "./PlayerController";
+import type { PlayerCombatController } from "./PlayerCombatController";
 import type { RealmManager } from "./RealmManager";
 import type { UIManager } from "./UIManager";
-import type { RoyalArtsController } from "./RoyalArtsController";
+import type { TreeAbilityController } from "./TreeAbilityController";
 
 const HELD_COMMAND_INTERVAL_MS = 80;
 const DESTINATION_EPSILON_SQUARED = .08 ** 2;
@@ -25,8 +27,10 @@ export class InputManager {
     private readonly player: PlayerController,
     private readonly realms: RealmManager,
     private readonly ui: UIManager,
-    private readonly royalArts: RoyalArtsController,
+    private readonly treeAbilities: TreeAbilityController,
     private readonly abilities: AbilityController,
+    private readonly chainExecution: ChainExecutionController,
+    private readonly combat: PlayerCombatController,
   ) {
     canvas.addEventListener("pointerdown", this.onPointerDown);
     canvas.addEventListener("pointermove", this.onPointerMove);
@@ -46,7 +50,7 @@ export class InputManager {
   get heldCommandCount() { return this.heldMovementCommands; }
 
   update(now: number) {
-    if (this.abilities.isBlinkTargeting || this.abilities.isTimeShifting) {
+    if (this.abilities.isBlinkTargeting || this.abilities.isTimeShifting || this.chainExecution.isInputLocked) {
       this.cancelHeldMovement();
       return;
     }
@@ -91,6 +95,10 @@ export class InputManager {
     this.canvas.focus({ preventScroll: true });
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
+    if (this.chainExecution.handlePointerDown(event)) {
+      this.cancelHeldMovement();
+      return;
+    }
     if (this.ui.containsScreenPoint(event.clientX, event.clientY)) {
       event.preventDefault();
       if (event.button === 2 && this.abilities.isBlinkTargeting) this.abilities.handlePointerDown(event);
@@ -102,7 +110,9 @@ export class InputManager {
     }
     if (event.button === 0) {
       event.preventDefault();
-      this.royalArts.tryCrystalClick();
+      if (!this.treeAbilities.tryCrystalClick()) {
+        this.combat.tryBasicAttackAtPointer(event.clientX, event.clientY);
+      }
       return;
     }
     if (event.button !== 2) return;
@@ -116,6 +126,10 @@ export class InputManager {
   };
 
   private readonly onPointerMove = (event: PointerEvent) => {
+    if (this.chainExecution.isInputLocked) {
+      event.preventDefault();
+      return;
+    }
     this.abilities.handlePointerMove(event);
     if (!this.rightHeld || event.pointerId !== this.rightPointerId) return;
     this.lastClientX = event.clientX;
@@ -155,12 +169,18 @@ export class InputManager {
 
   private readonly onKeyDown = async (event: KeyboardEvent) => {
     if (isEditableTarget(event.target)) return;
+    if (this.chainExecution.handleKeyDown(event)) return;
+    if (event.key.toUpperCase() === "Q") {
+      event.preventDefault();
+      if (!event.repeat) this.combat.tryArcSlash();
+      return;
+    }
     if (this.abilities.handleKeyDown(event)) return;
     if (event.repeat || !this.player.canAcceptInput) return;
     const key = event.key.toUpperCase();
     if (key === "`") { this.ui.toggleDebug(); return; }
-    if (key === "1") { this.royalArts.tryScan(); return; }
-    if (key === "2") { this.royalArts.tryActivateCleanseCharge(); return; }
+    if (key === "1") { this.treeAbilities.tryScan(); return; }
+    if (key === "2") { this.treeAbilities.tryActivateCleanseCharge(); return; }
     if (key !== "F") return;
     if (!this.abilities.canRealmShift) return;
     if (this.realms.isAtExit(this.player.position) && !this.realms.isExitActive) {
@@ -189,17 +209,20 @@ export class InputManager {
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     if (isEditableTarget(event.target)) return;
+    if (this.chainExecution.isInputLocked) return;
     this.abilities.handleKeyUp(event);
   };
 
   private readonly onWindowBlur = () => {
     this.cancelHeldMovement();
+    this.chainExecution.onPlayerDeath();
     this.abilities.handleFocusLost();
   };
 
   private readonly onVisibilityChange = () => {
     if (!document.hidden) return;
     this.cancelHeldMovement();
+    this.chainExecution.onPlayerDeath();
     this.abilities.handleFocusLost();
   };
 

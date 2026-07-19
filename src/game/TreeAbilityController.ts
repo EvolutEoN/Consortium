@@ -7,14 +7,19 @@ import {
   CLEANSE_CHARGE_DURATION_MS,
   SCAN_COOLDOWN_MS,
   SCAN_REVEAL_DURATION_MS,
-} from "./RoyalArtsConfig";
+} from "./TreeAbilityConfig";
 import { TreeCrystalPuzzle } from "./TreeCrystalPuzzle";
 import type { UIManager } from "./UIManager";
 
 type CrystalPointer = { treeId: string; index: number };
 type CleanseChargeState = "ready" | "active" | "cooldown";
 
-export class RoyalArtsController {
+export interface GuardianGate {
+  isGuardianCleared(treeId: string): boolean;
+  guardianRemaining(treeId: string): number;
+}
+
+export class TreeAbilityController {
   private scanRevealEndsAt = 0;
   private scanCooldownEndsAt = 0;
   private scanTreeId: string | null = null;
@@ -41,6 +46,7 @@ export class RoyalArtsController {
     private readonly player: PlayerController,
     private readonly realms: RealmManager,
     private readonly puzzle: TreeCrystalPuzzle,
+    private readonly guardians: GuardianGate,
     private readonly ui: UIManager,
   ) {
     const aura = this.createAura();
@@ -67,21 +73,33 @@ export class RoyalArtsController {
     }
     this.updateAura(now);
     this.updateScanPulse(now);
-    this.ui.setRoyalArtStatus(this.scanStatus(now), this.cleanseStatus(now));
+    this.updateHud(now);
   }
 
   debugLine(now = performance.now()) {
     const aura = this.auraMeshes.some((mesh) => mesh.isEnabled());
-    return `Royal Arts: scan ${this.scanStatus(now)} tree ${this.scanTreeId ?? "-"} deadlines ${this.scanRevealEndsAt.toFixed(0)}/${this.scanCooldownEndsAt.toFixed(0)} uses ${this.scanActivationCount} rejects ${this.scanRejectedPressCount} | charge ${this.cleanseStatus(now)} deadlines ${this.cleanseActiveEndsAt.toFixed(0)}/${this.cleanseCooldownEndsAt.toFixed(0)} aura ${aura} uses ${this.cleanseActivationCount} rejects ${this.cleanseRejectedPressCount} click ${this.lastCrystalResult}`;
+    const nearby = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.scanRadius);
+    const guardianStatus = nearby
+      ? `${nearby.id}:${this.guardians.guardianRemaining(nearby.id)}`
+      : "-";
+    return `Tree Abilities: scan ${this.scanStatus(now)} tree ${this.scanTreeId ?? "-"} guardians ${guardianStatus} deadlines ${this.scanRevealEndsAt.toFixed(0)}/${this.scanCooldownEndsAt.toFixed(0)} uses ${this.scanActivationCount} rejects ${this.scanRejectedPressCount} | charge ${this.cleanseStatus(now)} deadlines ${this.cleanseActiveEndsAt.toFixed(0)}/${this.cleanseCooldownEndsAt.toFixed(0)} aura ${aura} uses ${this.cleanseActivationCount} rejects ${this.cleanseRejectedPressCount} click ${this.lastCrystalResult}`;
   }
 
-  isCrystalUnderPointer() { return this.pickCrystal() !== null; }
+  isCrystalUnderPointer(now = performance.now()) {
+    return this.isValidCrystalInteraction(this.pickCrystal(), now);
+  }
 
   tryScan() {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
     if (this.realms.realm !== "TORN") {
-      this.ui.showMessage("PRISM SIGHT RESPONDS ONLY IN THE TORN REALM", 1500);
+      this.ui.showMessage("SCAN RESPONDS ONLY IN THE TORN REALM", 1500);
+      return;
+    }
+    const tree = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.scanRadius);
+    if (tree && !this.guardians.isGuardianCleared(tree.id)) {
+      this.scanRejectedPressCount += 1;
+      this.ui.showMessage("DEFEAT THE FIVE TREE GUARDIANS BEFORE SCANNING", 1800, 3);
       return;
     }
     if (now < this.scanRevealEndsAt) { this.scanRejectedPressCount += 1; this.ui.showMessage("Scan reveal is already active"); return; }
@@ -93,7 +111,6 @@ export class RoyalArtsController {
     this.scanActivationCount += 1;
     this.startScanPulse(now);
 
-    const tree = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.scanRadius);
     if (!tree || !this.puzzle.scan(tree.id, now)) {
       this.ui.showMessage("NO CORRUPTION SIGNATURE DETECTED", 1500);
       return;
@@ -101,7 +118,7 @@ export class RoyalArtsController {
 
     this.scanRevealEndsAt = now + SCAN_REVEAL_DURATION_MS;
     this.scanTreeId = tree.id;
-    this.ui.showMessage("SCAN COMPLETE — REMEMBER THE ACTIVE CORES");
+    this.ui.showMessage("SCAN COMPLETE — REMEMBER THE ACTIVE CORES", 1_000, 4);
   }
 
   tryActivateCleanseCharge() {
@@ -125,18 +142,7 @@ export class RoyalArtsController {
     const hit = this.pickCrystal();
     if (!hit) return false;
     this.advanceCleanseState(now);
-    if (!this.isCleanseChargeActiveAt(now)) {
-      this.ui.showMessage("Royal Art 2 — Cleanse Charge is required");
-      return true;
-    }
-    if (this.realms.realm !== "MAIN") {
-      this.ui.showMessage("Cleanse cores can only be broken in the Main Realm");
-      return true;
-    }
-    if (!this.puzzle.isInRange(hit.treeId, this.player.position, this.puzzle.cleanseRadius)) {
-      this.ui.showMessage("Move closer to that crystal core");
-      return true;
-    }
+    if (!this.isValidCrystalInteraction(hit, now)) return false;
 
     const outcome = this.puzzle.cleanse(hit.treeId, hit.index, now);
     this.lastCrystalResult = `${hit.treeId}#${hit.index}:${outcome}`;
@@ -158,8 +164,7 @@ export class RoyalArtsController {
       this.ui.showMessage("WRONG CORE — PATTERN CHANGED. RETURN TO THE TORN REALM AND SCAN AGAIN", 1800);
       return true;
     }
-    this.ui.showMessage("That core cannot be cleansed yet");
-    return true;
+    return false;
   }
 
   onPlayerDeath(now = performance.now()) {
@@ -189,7 +194,8 @@ export class RoyalArtsController {
     this.setAuraEnabled(false);
     this.scanPulse.setEnabled(false);
     this.scanPulseEndsAt = 0;
-    this.ui.setRoyalArtStatus("READY", "READY");
+    this.ui.setAbilityHud("1", "disabled", 0, 0, null, { statusText: "COMPLETE" });
+    this.ui.setAbilityHud("2", "disabled", 0, 0, null, { statusText: "COMPLETE" });
   }
 
   dispose() {
@@ -227,6 +233,14 @@ export class RoyalArtsController {
     if (!this.hovered) return;
     this.hovered = null;
     this.puzzle.setHovered(null, null);
+  }
+
+  private isValidCrystalInteraction(hit: CrystalPointer | null, now: number): hit is CrystalPointer {
+    return hit !== null
+      && this.realms.realm === "MAIN"
+      && this.isCleanseChargeActiveAt(now)
+      && this.puzzle.isInRange(hit.treeId, this.player.position, this.puzzle.cleanseRadius)
+      && this.puzzle.canTarget(hit.treeId, hit.index);
   }
 
   private pickCrystal(): CrystalPointer | null {
@@ -275,6 +289,44 @@ export class RoyalArtsController {
       return `COOLDOWN — ${seconds(this.cleanseCooldownEndsAt - now)}`;
     }
     return "READY";
+  }
+
+  private updateHud(now: number) {
+    const scanRevealRemaining = Math.max(0, this.scanRevealEndsAt - now);
+    const scanCooldownRemaining = Math.max(0, this.scanCooldownEndsAt - now);
+    const scanMode = scanRevealRemaining > 0 ? "active" : scanCooldownRemaining > 0 ? "cooldown" : "ready";
+    const scanRemaining = scanMode === "active" ? scanRevealRemaining : scanCooldownRemaining;
+    this.ui.setAbilityHud(
+      "1",
+      scanMode,
+      scanRemaining / 1000,
+      (scanMode === "active" ? SCAN_REVEAL_DURATION_MS : SCAN_COOLDOWN_MS) / 1000,
+      null,
+      {
+        statusText: scanMode === "active" ? "REVEALING" : scanMode === "cooldown" ? "RECHARGING" : "READY",
+        durationText: scanMode === "active" ? seconds(scanRevealRemaining) : null,
+      },
+    );
+
+    const cleanseActiveRemaining = this.cleanseState === "active"
+      ? Math.max(0, this.cleanseActiveEndsAt - now)
+      : 0;
+    const cleanseCooldownRemaining = this.cleanseState === "cooldown"
+      ? Math.max(0, this.cleanseCooldownEndsAt - now)
+      : 0;
+    const cleanseMode = cleanseActiveRemaining > 0 ? "active" : cleanseCooldownRemaining > 0 ? "cooldown" : "ready";
+    const cleanseRemaining = cleanseMode === "active" ? cleanseActiveRemaining : cleanseCooldownRemaining;
+    this.ui.setAbilityHud(
+      "2",
+      cleanseMode,
+      cleanseRemaining / 1000,
+      (cleanseMode === "active" ? CLEANSE_CHARGE_DURATION_MS : CLEANSE_CHARGE_COOLDOWN_MS) / 1000,
+      null,
+      {
+        statusText: cleanseMode === "active" ? "ACTIVE" : cleanseMode === "cooldown" ? "RECHARGING" : "READY",
+        durationText: cleanseMode === "active" ? seconds(cleanseActiveRemaining) : null,
+      },
+    );
   }
 
   private isCleanseChargeActiveAt(now: number) {
@@ -335,7 +387,7 @@ export class RoyalArtsController {
   }
 
   private createScanPulse() {
-    const material = new StandardMaterial("prism-sight-pulse-material", this.scene);
+    const material = new StandardMaterial("tree-scan-pulse-material", this.scene);
     material.diffuseColor = Color3.FromHexString("#5AC8FF");
     material.emissiveColor = Color3.FromHexString("#79DDFF");
     material.specularColor = Color3.Black();
@@ -345,7 +397,7 @@ export class RoyalArtsController {
     material.alphaMode = Constants.ALPHA_ADD;
     material.alpha = 0;
 
-    const mesh = MeshBuilder.CreateTorus("prism-sight-pulse", {
+    const mesh = MeshBuilder.CreateTorus("tree-scan-pulse", {
       diameter: 2,
       thickness: .11,
       tessellation: 64,

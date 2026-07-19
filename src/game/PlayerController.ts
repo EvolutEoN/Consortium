@@ -7,74 +7,88 @@ import {
   PLAYER_MAX_SPAWN_PLATE_STEP_HEIGHT,
   PLAYER_MAX_STEP_HEIGHT,
 } from "./MovementConfig";
+import { PlayerVisualController } from "./PlayerVisualController";
+import type { PlayerAttackAnimation } from "./PlayerVisualController";
 import type { RealmManager } from "./RealmManager";
 
 export class PlayerController {
   readonly mesh: Mesh;
-  private readonly playerMaterial: StandardMaterial;
+  private readonly collisionMaterial: StandardMaterial;
+  private readonly markerMaterial: StandardMaterial;
+  private readonly visual: PlayerVisualController;
   private activeMoveSpeed = movementSpeedForRealm("MAIN");
   private destination: Vector3 | null = null;
   private readonly marker: Mesh;
-  private latestSafePosition: Vector3;
   private falling = false;
   private fallElapsed = 0;
   private fallEventPending = false;
   private permanentlyLocked = false;
   private realmCollapseLocked = false;
+  private combatLocked = false;
+  private abilityLocked = false;
   private blockedFor = 0;
-  private timeShiftVisualActive = false;
-  private blinkVisualEndsAt = 0;
+  private movingThisFrame = false;
+  private lastVisualUpdateAt = performance.now();
+  private disposed = false;
 
   constructor(scene: Scene, spawnPosition: Vector3) {
     this.mesh = MeshBuilder.CreateCapsule("player", { height: 1.8, radius: .48 }, scene);
     this.mesh.position.copyFrom(spawnPosition);
     this.mesh.rotation.y = Math.atan2(LEVEL_NORTH_VECTOR.x, LEVEL_NORTH_VECTOR.z);
     this.mesh.renderingGroupId = 2;
+    this.mesh.isPickable = false;
     this.mesh.checkCollisions = true;
     this.mesh.ellipsoid.set(.46, .9, .46);
     this.mesh.ellipsoidOffset.set(0, 0, 0);
-    this.latestSafePosition = spawnPosition.clone();
 
-    this.playerMaterial = new StandardMaterial("player-material", scene);
-    this.playerMaterial.diffuseColor = new Color3(.18, .72, 1);
-    this.playerMaterial.emissiveColor = new Color3(.03, .18, .27);
-    this.mesh.material = this.playerMaterial;
-
-    const arrow = MeshBuilder.CreateCylinder("player-facing-marker", {
-      height: .18,
-      diameterTop: 0,
-      diameterBottom: .65,
-      tessellation: 3,
-    }, scene);
-    arrow.parent = this.mesh;
-    arrow.renderingGroupId = 2;
-    arrow.position.set(0, 1.1, .55);
-    arrow.rotation.x = Math.PI / 2;
-    arrow.isPickable = false;
-    const arrowMaterial = new StandardMaterial("marker-material", scene);
-    arrowMaterial.emissiveColor = new Color3(1, .84, .2);
-    arrow.material = arrowMaterial;
+    // Keep the capsule active as the single collision body while presenting the
+    // procedural prince through a non-pickable child hierarchy.
+    this.collisionMaterial = new StandardMaterial("player-collision-material", scene);
+    this.collisionMaterial.alpha = 0;
+    this.collisionMaterial.disableLighting = true;
+    this.collisionMaterial.disableDepthWrite = true;
+    this.mesh.material = this.collisionMaterial;
+    this.visual = new PlayerVisualController(scene, this.mesh);
 
     this.marker = MeshBuilder.CreateTorus("destination-marker", { diameter: .8, thickness: .06 }, scene);
     this.marker.renderingGroupId = 2;
     this.marker.setEnabled(false);
     this.marker.isPickable = false;
-    const markerMaterial = new StandardMaterial("destination-material", scene);
-    markerMaterial.emissiveColor = new Color3(.35, 1, .65);
-    this.marker.material = markerMaterial;
+    this.markerMaterial = new StandardMaterial("destination-material", scene);
+    this.markerMaterial.emissiveColor = new Color3(.35, 1, .65);
+    this.marker.material = this.markerMaterial;
   }
 
   get position() { return this.mesh.position; }
   get currentDestination() { return this.destination; }
-  get canAcceptInput() { return !this.falling && !this.permanentlyLocked && !this.realmCollapseLocked; }
+  get canAcceptInput() {
+    return !this.falling && !this.permanentlyLocked && !this.realmCollapseLocked && !this.combatLocked && !this.abilityLocked;
+  }
   get isFalling() { return this.falling; }
   get isRealmCollapseLocked() { return this.realmCollapseLocked; }
+  get isCombatLocked() { return this.combatLocked; }
   get moveSpeed() { return this.activeMoveSpeed; }
   get maxStepHeight() { return PLAYER_MAX_STEP_HEIGHT; }
   get yaw() { return this.mesh.rotation.y; }
 
   setMovementProfile(realm: RealmName) {
     this.activeMoveSpeed = movementSpeedForRealm(realm);
+  }
+
+  faceTowards(point: Vector3) {
+    const dx = point.x - this.mesh.position.x;
+    const dz = point.z - this.mesh.position.z;
+    if (dx * dx + dz * dz <= .0001) return false;
+    this.mesh.rotation.y = Math.atan2(dx, dz);
+    return true;
+  }
+
+  playAttackAnimation(kind: PlayerAttackAnimation, now = performance.now()) {
+    this.visual.playAttackAnimation(kind, now);
+  }
+
+  playHitVisual(now = performance.now()) {
+    this.visual.playHitVisual(now);
   }
 
   setDestination(surfacePoint: Vector3) {
@@ -92,6 +106,7 @@ export class PlayerController {
     this.destination = null;
     this.marker.setEnabled(false);
     this.blockedFor = 0;
+    this.movingThisFrame = false;
   }
 
   blinkToSurface(surfacePoint: Vector3) {
@@ -101,40 +116,39 @@ export class PlayerController {
     this.mesh.setEnabled(true);
     this.mesh.scaling.setAll(1);
     this.mesh.position.set(surfacePoint.x, surfacePoint.y + .97, surfacePoint.z);
-    this.latestSafePosition.copyFrom(this.mesh.position);
   }
 
   playBlinkVisual(now: number) {
-    this.blinkVisualEndsAt = now + 460;
-    this.updateAbilityVisuals(now);
+    this.visual.playBlinkVisual(now);
   }
 
   setTimeShiftVisual(active: boolean) {
-    this.timeShiftVisualActive = active;
-    if (!active) this.updateAbilityVisuals(performance.now());
+    this.visual.setTimeShiftVisual(active);
+  }
+
+  setExecutionVisual(active: boolean) {
+    this.visual.setExecutionVisual(active);
+  }
+
+  setAbilityLocked(locked: boolean) {
+    this.abilityLocked = locked;
+    if (locked) this.stop();
+  }
+
+  moveForAbility(surfacePoint: Vector3) {
+    if (this.combatLocked || this.realmCollapseLocked || this.falling) return false;
+    this.mesh.position.set(surfacePoint.x, surfacePoint.y + .97, surfacePoint.z);
+    return true;
   }
 
   updateAbilityVisuals(now: number) {
-    if (this.timeShiftVisualActive) {
-      const pulse = .5 + Math.sin(now * .014) * .5;
-      this.playerMaterial.diffuseColor.set(.28 + pulse * .14, .46 + pulse * .14, .92);
-      this.playerMaterial.emissiveColor.set(.14 + pulse * .08, .32 + pulse * .16, .66 + pulse * .22);
-      this.playerMaterial.alpha = .72 + pulse * .16;
-      return;
-    }
-    if (now < this.blinkVisualEndsAt) {
-      const strength = Math.max(0, Math.min(1, (this.blinkVisualEndsAt - now) / 460));
-      this.playerMaterial.diffuseColor.set(.22, .78 + strength * .18, 1);
-      this.playerMaterial.emissiveColor.set(.08 + strength * .22, .34 + strength * .48, .5 + strength * .5);
-      this.playerMaterial.alpha = .82 + (1 - strength) * .18;
-      return;
-    }
-    this.playerMaterial.diffuseColor.set(.18, .72, 1);
-    this.playerMaterial.emissiveColor.set(.03, .18, .27);
-    this.playerMaterial.alpha = 1;
+    const deltaSeconds = Math.min(Math.max(0, now - this.lastVisualUpdateAt) / 1000, .05);
+    this.lastVisualUpdateAt = now;
+    this.visual.update(now, deltaSeconds, this.movingThisFrame && !this.falling && !this.combatLocked);
   }
 
   applyHistoricalPose(position: Vector3, yaw: number) {
+    if (this.combatLocked || this.realmCollapseLocked) return;
     this.stop();
     this.falling = false;
     this.fallElapsed = 0;
@@ -142,7 +156,6 @@ export class PlayerController {
     this.mesh.scaling.setAll(1);
     this.mesh.position.copyFrom(position);
     this.mesh.rotation.y = yaw;
-    this.latestSafePosition.copyFrom(position);
   }
 
   lockControls() {
@@ -167,19 +180,58 @@ export class PlayerController {
     this.mesh.setEnabled(false);
     this.mesh.scaling.setAll(1);
     this.mesh.position.copyFrom(position);
-    this.latestSafePosition.copyFrom(position);
+    this.mesh.rotation.x = 0;
+    this.mesh.rotation.z = 0;
     this.mesh.setEnabled(true);
     this.realmCollapseLocked = false;
+    this.combatLocked = false;
+    this.abilityLocked = false;
+    this.visual.resetAfterRespawn();
   }
 
-  teleportForValidation(position: Vector3, preserveSafePosition = false) {
+  beginCombatDeath(preserveExistingFall: boolean) {
+    if (this.combatLocked) return;
+    const preserveFall = preserveExistingFall && this.falling;
+    this.combatLocked = true;
+    this.stop();
+    this.fallEventPending = false;
+    if (preserveFall) return;
+    this.falling = false;
+    this.fallElapsed = 0;
+    this.mesh.setEnabled(false);
+  }
+
+  respawnAfterDeath(position: Vector3) {
     this.stop();
     this.falling = false;
     this.fallElapsed = 0;
+    this.fallEventPending = false;
+    this.realmCollapseLocked = false;
+    this.mesh.setEnabled(false);
+    this.mesh.scaling.setAll(1);
+    this.mesh.rotation.set(0, Math.atan2(LEVEL_NORTH_VECTOR.x, LEVEL_NORTH_VECTOR.z), 0);
+    this.mesh.position.copyFrom(position);
+    this.visual.resetAfterRespawn();
+    this.mesh.setEnabled(true);
+    this.combatLocked = false;
+    this.abilityLocked = false;
+  }
+
+  teleportForValidation(position: Vector3, preserveSafePosition = false) {
+    void preserveSafePosition;
+    this.stop();
+    this.falling = false;
+    this.fallElapsed = 0;
+    this.fallEventPending = false;
+    this.combatLocked = false;
+    this.realmCollapseLocked = false;
+    this.abilityLocked = false;
     this.mesh.setEnabled(true);
     this.mesh.scaling.setAll(1);
     this.mesh.position.copyFrom(position);
-    if (!preserveSafePosition) this.latestSafePosition.copyFrom(position);
+    this.mesh.rotation.x = 0;
+    this.mesh.rotation.z = 0;
+    this.visual.resetAfterRespawn();
   }
 
   takeFallEvent() {
@@ -189,11 +241,13 @@ export class PlayerController {
   }
 
   update(deltaSeconds: number, realms: RealmManager) {
+    this.movingThisFrame = false;
     if (this.realmCollapseLocked) return;
     if (this.falling) {
       this.updateFall(deltaSeconds);
       return;
     }
+    if (this.combatLocked || this.abilityLocked) return;
 
     if (this.destination && !realms.isTransitioning && !this.permanentlyLocked) {
       this.moveTowardsDestination(deltaSeconds, realms);
@@ -206,7 +260,6 @@ export class PlayerController {
       return;
     }
     this.mesh.position.y = surface.point.y + .97;
-    this.latestSafePosition.copyFrom(this.mesh.position);
   }
 
   private moveTowardsDestination(deltaSeconds: number, realms: RealmManager) {
@@ -272,6 +325,7 @@ export class PlayerController {
     this.mesh.position.y = surface.point.y + .97;
     this.mesh.rotation.y = Math.atan2(direction.x, direction.z);
     const moved = Math.sqrt(planarDistanceSquared(before, this.mesh.position));
+    this.movingThisFrame = moved > .001;
     this.blockedFor = moved < Math.min(.012, distance * .2) ? this.blockedFor + deltaSeconds : 0;
     if (this.blockedFor > .32) this.stop();
   }
@@ -292,15 +346,20 @@ export class PlayerController {
       this.mesh.scaling.y = Math.max(.35, 1 - this.fallElapsed * .75);
       return;
     }
-    if (this.fallElapsed < .67) {
-      this.mesh.setEnabled(false);
-      this.mesh.position.copyFrom(this.latestSafePosition);
-      return;
-    }
-    this.mesh.setEnabled(true);
-    this.mesh.scaling.setAll(1);
-    this.falling = false;
-    this.fallElapsed = 0;
+    // Pit recovery is owned by the authoritative combat/death pipeline. Keep
+    // the player hidden and input-locked until respawnAfterDeath is called.
+    this.mesh.setEnabled(false);
+    this.fallElapsed = .52;
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.visual.dispose();
+    this.marker.dispose(false, false);
+    this.markerMaterial.dispose(false, false);
+    this.mesh.dispose(false, false);
+    this.collisionMaterial.dispose(false, false);
   }
 }
 

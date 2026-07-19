@@ -25,21 +25,28 @@ npm run build
 
 | Input | Action |
 | --- | --- |
-| Left mouse button | Click-to-move |
-| Right mouse drag | Rotate camera |
-| `F` | Shift realm at a valid plate |
-| `1` | Scan |
-| `2` | Cleanse Charge |
-| `W` | Blink to a visible path location |
-| `E` | Time Shift |
+| Left mouse button | Basic sword attack; cleanse a valid, in-range Main Realm crystal instead while Cleanse Charge is active |
+| Right mouse button / right hold | Move to a valid world location |
+| Middle mouse drag | Rotate the camera |
+| `F` | Shift Realm at a valid Split Plate |
+| `1` | Scan a nearby Ancient Tree in the Torn Realm after its guardians are defeated |
+| `2` | Activate Cleanse Charge |
+| `Q` | Arc Slash |
+| `W` | Blink toward the cursor up to its range; it safely stops before pits, blockers, trees, bounds, or enemy bodies |
+| Hold `E` | Time Shift, rewinding the player's recent position |
+| `R` | Chain Execution: select a highlighted reachable enemy, charge to the first target, then blink-chain up to 10 kills; 45-second cooldown |
 | `` ` `` | Toggle debug overlay |
 
 ## Current gameplay
 
-- Realm shifting between the Main and Torn realms.
-- Persistent fog-of-war exploration and a player minimap.
-- Five Ancient Tree cleansing objective with crystal interactions.
-- Spawn and exit plates, collision-aware movement, camera obstruction handling, Blink, and Time Shift.
+- Choose Easy or Hard before starting. Easy respawns the prince at the authored Main Realm Spawn Plate with full health while preserving tree, crystal, exit, fog, minimap, and cleared-guardian progress. Hard makes enemies tougher, faster, and more aggressive; death resets the complete run while retaining the selected difficulty.
+- Control a procedural prince with collision-aware movement, a basic multi-target sword attack, the Q Arc Slash, safe directional Blink, Time Shift, and Chain Execution.
+- Fight randomly placed ambient enemy groups in both realms. Groups contain melee enemies, with ranged enemies added to larger groups; only enemies in the active realm engage and update.
+- Every uncleansed Ancient Tree has a dedicated Torn Realm group of five guardians: three melee and two ranged. Scan remains locked for that tree until all five guardians are defeated, and clearing the group restores the active Torn Realm timer to 30 seconds.
+- Shift between the Main and Torn realms at valid Split Plates. Realm state, enemy encounters, guardian clearance, and crystal progress persist across shifts.
+- Scan a cleared tree in the Torn Realm to reveal its active crystal pattern, then return to the Main Realm, activate Cleanse Charge, and break the valid crystals. Cleansing all five Ancient Trees activates the exit.
+- Enemy attacks use one player-health and death pipeline. Easy death respawns with progression preserved, Hard death resets the run, and entering an authored pit triggers the same lethal-death outcome rather than returning to the latest safe position.
+- Persistent fog-of-war exploration and discovered minimap markers track progress through the forest, while Spawn, Split, and Exit Plates, camera obstruction handling, realm collapse, and level completion remain active parts of the loop.
 
 ## Project layout
 

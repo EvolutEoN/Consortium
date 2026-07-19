@@ -1,7 +1,13 @@
 import { Color3, HemisphericLight, Ray, Vector3 } from "@babylonjs/core";
 import type { Scene, TransformNode } from "@babylonjs/core";
 import type { MapPoint, RealmName, TreeSite } from "./ForestMap";
-import type { AncientTreeVisual, Level1Registry, Level1Statistics, MovementSurface } from "./Level1Loader";
+import type {
+  AncientTreeVisual,
+  Level1Registry,
+  Level1Statistics,
+  MovementSurface,
+  WorldBounds,
+} from "./Level1Loader";
 import { RealmAnchor } from "./RealmAnchor";
 import { SPLIT_PLATE_COOLDOWN_MS, TORN_REALM_DURATION_MS } from "./RealmTimingConfig";
 
@@ -41,6 +47,7 @@ export class RealmManager {
   private collapseCount = 0;
   private transitionToken = 0;
   private readonly transitionDelays = new Map<number, () => void>();
+  private surfaceQueryRealmOverride: RealmName | null = null;
   private disposed = false;
   private readonly light: HemisphericLight;
   private stabilized = false;
@@ -73,10 +80,31 @@ export class RealmManager {
   get isExitActive() { return this.exitActivated; }
   get statistics(): Level1Statistics { return this.level.statistics; }
   get treeSites() { return this.level.treeSites; }
+  get mainSpawnPosition() { return this.level.spawnPosition.clone(); }
   get anchorAtPlayer() { return (position: Vector3) => this.anchors.some((anchor) => anchor.contains(position)); }
-  get isInHazard() { return (_position: Vector3) => false; }
 
   getRealmRoot(realm: RealmName): TransformNode { return this.level.realms[realm].root; }
+
+  getGroundBounds(realm: RealmName): WorldBounds {
+    const bounds = this.level.realms[realm].groundBounds;
+    return { min: bounds.min.clone(), max: bounds.max.clone() };
+  }
+
+  getSplitPlatePositions(realm: RealmName): readonly Vector3[] {
+    return this.level.realms[realm].splitPlates.map((plate) => plate.position.clone());
+  }
+
+  getSpawnPlatePosition(realm: RealmName) {
+    const plate = this.level.realms[realm].spawnPlate;
+    if (!plate) throw new Error(`${realm} Realm is missing its required authored Spawn Plate.`);
+    return plate.position.clone();
+  }
+
+  getExitPlatePosition(realm: RealmName) {
+    const plate = this.level.realms[realm].exitPlate;
+    if (!plate) throw new Error(`${realm} Realm is missing its required authored Exit Plate.`);
+    return plate.position.clone();
+  }
 
   getAncientTreeVisual(treeName: string): AncientTreeVisual {
     const visual = this.level.ancientTreeVisuals.get(treeName);
@@ -120,6 +148,12 @@ export class RealmManager {
     return Math.max(0, this.tornRealmEndsAt - now);
   }
 
+  restoreTornRealmDuration(now: number) {
+    if (this.disposed || this.active !== "TORN" || this.collapseActive) return false;
+    this.tornRealmEndsAt = now + TORN_REALM_DURATION_MS;
+    return true;
+  }
+
   canShift(position: Vector3, now = performance.now()) {
     return !this.disposed
       && !this.transitioning
@@ -148,6 +182,25 @@ export class RealmManager {
     return respawn;
   }
 
+  returnToMainAfterPlayerDeath() {
+    if (this.disposed) throw new Error("Cannot return to Main after RealmManager disposal.");
+    this.transitionToken += 1;
+    for (const [timer, resolve] of this.transitionDelays) {
+      window.clearTimeout(timer);
+      resolve();
+    }
+    this.transitionDelays.clear();
+    this.transitioning = false;
+    this.collapsePending = false;
+    this.collapseActive = false;
+    this.tornRealmEndsAt = 0;
+    this.level.realms.TORN.root.setEnabled(false);
+    this.active = "MAIN";
+    this.level.realms.MAIN.root.setEnabled(true);
+    this.applyAtmosphere();
+    return this.mainSpawnPosition;
+  }
+
   stopTimersForLevelComplete() {
     this.shiftCooldownEndsAt = 0;
     this.tornRealmEndsAt = 0;
@@ -162,12 +215,36 @@ export class RealmManager {
     return `Realm timing: shift cooldown ${seconds(cooldown)} deadline ${this.shiftCooldownEndsAt.toFixed(0)} successes ${this.successfulShiftCount} | Torn ${torn === null ? "hidden" : seconds(torn)} deadline ${this.tornRealmEndsAt.toFixed(0)} | collapse ${this.collapseActive} count ${this.collapseCount} respawn plate ${plate}`;
   }
 
+  /**
+   * Runs synchronous surface work against one realm without changing active
+   * roots or timers. Babylon predicates can inspect disabled imported meshes,
+   * so startup encounter placement does not need to flash the inactive realm.
+   */
+  withRealmSurfaceQueries<T>(realm: RealmName, callback: () => T): T {
+    if (this.disposed) throw new Error("Cannot query realm surfaces after RealmManager disposal.");
+    const previous = this.surfaceQueryRealmOverride;
+    this.surfaceQueryRealmOverride = realm;
+    try {
+      return callback();
+    } finally {
+      this.surfaceQueryRealmOverride = previous;
+    }
+  }
+
   getSurfaceBelow(position: Vector3): SurfaceHit | null {
+    return this.getSurfaceBelowInRealm(position, this.surfaceQueryRealmOverride ?? this.active);
+  }
+
+  getSurfaceBelowInRealm(position: Vector3, realm: RealmName): SurfaceHit | null {
+    return this.withRealmSurfaceQueries(realm, () => this.pickSurfaceBelow(position, realm));
+  }
+
+  private pickSurfaceBelow(position: Vector3, realm: RealmName): SurfaceHit | null {
     const origin = new Vector3(position.x, Math.max(position.y + 80, 80), position.z);
     const ray = new Ray(origin, Vector3.Down(), 280);
     const hit = this.scene.pickWithRay(ray, (mesh) => {
       const metadata = mesh.metadata as { realm?: RealmName; movementSurface?: MovementSurface } | undefined;
-      return metadata?.realm === this.active
+      return metadata?.realm === realm
         && (metadata.movementSurface === "ground"
           || metadata.movementSurface === "path"
           || metadata.movementSurface === "pit"
@@ -188,18 +265,28 @@ export class RealmManager {
   }
 
   resolveAbilityLanding(position: Vector3): AbilityLanding | null {
-    const surface = this.getSurfaceBelow(position);
-    if (!surface || surface.kind === "pit") return null;
-    const bounds = this.level.realms[this.active].groundBounds;
-    const edgeMargin = .52;
-    if (surface.point.x < bounds.min.x + edgeMargin || surface.point.x > bounds.max.x - edgeMargin
-      || surface.point.z < bounds.min.z + edgeMargin || surface.point.z > bounds.max.z - edgeMargin) return null;
-    if (!this.isClearOfTrees(surface.point) || this.isNearForestBlocker(surface.point)) return null;
-    return {
-      kind: surface.kind,
-      point: surface.point,
-      playerPosition: surface.point.add(new Vector3(0, .97, 0)),
-    };
+    return this.resolveSafeLanding(position, this.surfaceQueryRealmOverride ?? this.active);
+  }
+
+  resolveEnemyLanding(position: Vector3, realm: RealmName): AbilityLanding | null {
+    return this.resolveSafeLanding(position, realm);
+  }
+
+  private resolveSafeLanding(position: Vector3, realm: RealmName): AbilityLanding | null {
+    return this.withRealmSurfaceQueries(realm, () => {
+      const surface = this.pickSurfaceBelow(position, realm);
+      if (!surface || surface.kind === "pit") return null;
+      const bounds = this.level.realms[realm].groundBounds;
+      const edgeMargin = .52;
+      if (surface.point.x < bounds.min.x + edgeMargin || surface.point.x > bounds.max.x - edgeMargin
+        || surface.point.z < bounds.min.z + edgeMargin || surface.point.z > bounds.max.z - edgeMargin) return null;
+      if (!this.isClearOfTrees(surface.point, realm) || this.isNearForestBlocker(surface.point, realm)) return null;
+      return {
+        kind: surface.kind,
+        point: surface.point,
+        playerPosition: surface.point.add(new Vector3(0, .97, 0)),
+      };
+    });
   }
 
   getNearestTree(position: MapPoint) {
@@ -345,27 +432,27 @@ export class RealmManager {
     if (this.lastMainEntryAnchorIndex !== null) {
       const anchor = this.anchors[this.lastMainEntryAnchorIndex];
       const surface = this.getSurfaceBelow(anchor.position.add(new Vector3(0, 3, 0)));
-      if (surface?.kind === "path" && this.isClearOfTrees(surface.point)) {
+      if (surface?.kind === "path" && this.isClearOfTrees(surface.point, "MAIN")) {
         return surface.point.add(new Vector3(0, .97, 0));
       }
     }
     return this.level.spawnPosition.clone();
   }
 
-  private isClearOfTrees(position: Vector3) {
+  private isClearOfTrees(position: Vector3, realm: RealmName) {
     for (const tree of this.level.treeSites) {
       const clearance = tree.trunkWidth / 2 + .73;
       if (planarDistanceSquared(position, tree) < clearance ** 2) return false;
     }
-    for (const tree of this.level.occlusion.smallTrees.MAIN.proxies) {
+    for (const tree of this.level.occlusion.smallTrees[realm].proxies) {
       const clearance = .4 * Math.max(tree.widthFactor, tree.depthFactor) + .63;
       if (planarDistanceSquared(position, tree.position) < clearance ** 2) return false;
     }
     return true;
   }
 
-  private isNearForestBlocker(position: Vector3) {
-    const blockers = this.blockerIds[this.active];
+  private isNearForestBlocker(position: Vector3, realm: RealmName) {
+    const blockers = this.blockerIds[realm];
     if (!blockers.size) return false;
     const origin = position.add(new Vector3(0, .62, 0));
     return FOREST_CLEARANCE_DIRECTIONS.some((direction) => this.scene.pickWithRay(

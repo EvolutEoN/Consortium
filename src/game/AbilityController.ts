@@ -17,6 +17,7 @@ import {
   TIME_SHIFT_RECORD_HZ,
   TIME_SHIFT_REWIND_RATE,
 } from "./AbilityConfig";
+import { AbilityRouteResolver } from "./AbilityRouteResolver";
 import type { RealmName } from "./ForestMap";
 import type { FogOfWarController } from "./FogOfWarController";
 import type { PlayerController } from "./PlayerController";
@@ -25,7 +26,7 @@ import type { UIManager } from "./UIManager";
 
 export type AbilityState = "Idle" | "BlinkTargeting" | "TimeShifting";
 
-type BlinkInvalidReason = "OUT OF RANGE" | "AREA NOT VISIBLE" | "INVALID TARGET";
+type BlinkInvalidReason = "AREA NOT VISIBLE" | "INVALID TARGET" | "NO SAFE BLINK PATH";
 
 type BlinkCandidate = {
   point: Vector3 | null;
@@ -49,6 +50,8 @@ export class AbilityController {
   private disposed = false;
   private blinkCooldownEndsAt = 0;
   private timeShiftCooldownEndsAt = 0;
+  private readonly routes: AbilityRouteResolver;
+  private enemyBodyBlocked: (position: Vector3, ignoredEnemyId?: string) => boolean = () => false;
   private blinkStartedAt = 0;
   private blinkCandidate: BlinkCandidate = { point: null, reason: "INVALID TARGET" };
   private pointerInsideCanvas = false;
@@ -79,6 +82,7 @@ export class AbilityController {
     private readonly fogOfWar: FogOfWarController,
     private readonly ui: UIManager,
   ) {
+    this.routes = new AbilityRouteResolver(realms, (position, ignoredEnemyId) => this.enemyBodyBlocked(position, ignoredEnemyId));
     this.rangeMarker = MeshBuilder.CreateTorus("ability-blink-range", {
       diameter: BLINK_RANGE * 2,
       thickness: .095,
@@ -120,6 +124,10 @@ export class AbilityController {
   get historySize() { return this.history.length; }
   get maximumHistorySize() { return TIME_SHIFT_MAX_HISTORY_SAMPLES; }
 
+  setEnemyBodyBlocker(blocker: (position: Vector3, ignoredEnemyId?: string) => boolean) {
+    this.enemyBodyBlocked = blocker;
+  }
+
   setReady(ready: boolean, now = performance.now()) {
     this.ready = ready;
     if (ready) this.reseedHistory(now);
@@ -149,14 +157,9 @@ export class AbilityController {
       this.cancelBlink();
       return true;
     }
-    if (!["Q", "W", "E", "R"].includes(key)) return false;
+    if (!["W", "E"].includes(key)) return false;
     event.preventDefault();
     if (event.repeat || !this.ready || !this.player.canAcceptInput) return true;
-    if (key === "Q" || key === "R") {
-      this.ui.flashAbility(key);
-      this.ui.showMessage(`${key} ABILITY — AVAILABLE AFTER COMBAT INTEGRATION`, 1100);
-      return true;
-    }
     if (key === "W") {
       if (this.state === "TimeShifting") return true;
       if (this.state === "BlinkTargeting") {
@@ -350,14 +353,10 @@ export class AbilityController {
 
   private resolveBlinkCandidate(hit: PickingInfo | null): BlinkCandidate {
     if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return { point: null, reason: "INVALID TARGET" };
-    const point = hit.pickedPoint;
-    if (planarDistanceSquared(point, this.player.position) > BLINK_RANGE ** 2) return { point: null, reason: "OUT OF RANGE" };
-    const surface = hit.pickedMesh.metadata?.movementSurface;
-    if (surface !== "path") return { point: null, reason: "INVALID TARGET" };
-    if (!this.fogOfWar.isWorldPositionVisible(point, this.realms.realm)) return { point: null, reason: "AREA NOT VISIBLE" };
-    const landing = this.realms.resolveAbilityLanding(point);
-    if (!landing) return { point: null, reason: "INVALID TARGET" };
-    return { point: landing.point, reason: null };
+    const route = this.routes.resolve(this.player.position, hit.pickedPoint, BLINK_RANGE);
+    if (!route.point) return { point: null, reason: "NO SAFE BLINK PATH" };
+    if (!this.fogOfWar.isWorldPositionVisible(route.point, this.realms.realm)) return { point: null, reason: "AREA NOT VISIBLE" };
+    return { point: route.point, reason: null };
   }
 
   private commitBlink(now: number) {
@@ -547,7 +546,6 @@ export class AbilityController {
   private updateHud(now: number) {
     const blinkRemaining = this.cooldownRemaining(this.blinkCooldownEndsAt, now) / 1000;
     const timeRemaining = this.cooldownRemaining(this.timeShiftCooldownEndsAt, now) / 1000;
-    this.ui.setAbilityHud("Q", "disabled", 0, 0);
     this.ui.setAbilityHud(
       "W",
       this.state === "BlinkTargeting" ? "active" : blinkRemaining > 0 ? "cooldown" : "ready",
@@ -561,16 +559,11 @@ export class AbilityController {
       TIME_SHIFT_COOLDOWN_SECONDS,
       this.state === "TimeShifting" ? this.selectedRewindSeconds : null,
     );
-    this.ui.setAbilityHud("R", "disabled", 0, 0);
   }
 
   private cooldownRemaining(deadline: number, now: number) {
     return Math.max(0, deadline - now);
   }
-}
-
-function planarDistanceSquared(a: Vector3, b: Vector3) {
-  return (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
 }
 
 function lerpAngle(from: number, to: number, amount: number) {

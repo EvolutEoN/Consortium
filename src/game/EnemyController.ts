@@ -1,0 +1,557 @@
+import {
+  Color3,
+  Mesh,
+  MeshBuilder,
+  StandardMaterial,
+  TransformNode,
+  Vector3,
+} from "@babylonjs/core";
+import type { Scene } from "@babylonjs/core";
+import { ChibiCharacterVisual } from "./ChibiCharacterVisual";
+import type { DifficultySettings } from "./DifficultyConfig";
+import {
+  ENEMY_BASE_CONFIG,
+  ENEMY_DEATH_VISUAL_MS,
+  ENEMY_RETURN_TOLERANCE,
+  enemyMaximumHealth,
+  enemyOutgoingDamage,
+} from "./EnemyConfig";
+import type { EnemyType } from "./EnemyConfig";
+import type { RealmName } from "./ForestMap";
+import type { RealmManager } from "./RealmManager";
+
+export type EnemyEncounterKind = "AMBIENT" | "GUARDIAN";
+
+export type EnemyDamageSource = {
+  kind: "ENEMY_MELEE" | "ENEMY_PROJECTILE";
+  enemyId: string;
+  enemyType: EnemyType;
+  encounterId: string;
+  realm: RealmName;
+  guardianTreeId?: string;
+};
+
+export type PlayerDamageTarget = {
+  readonly isDead: boolean;
+  applyDamage(amount: number, source: EnemyDamageSource, now: number): void;
+};
+
+export type EnemyHitResult = {
+  enemyId: string;
+  enemyType: EnemyType;
+  encounterId: string;
+  encounterKind: EnemyEncounterKind;
+  realm: RealmName;
+  guardianTreeId?: string;
+  damage: number;
+  remainingHealth: number;
+  killed: boolean;
+};
+
+export type EnemyProjectileLaunch = {
+  origin: Vector3;
+  target: Vector3;
+  damage: number;
+  source: EnemyDamageSource;
+};
+
+export type EnemyUpdateResult = {
+  projectile: EnemyProjectileLaunch | null;
+};
+
+export type EnemyControllerOptions = {
+  id: string;
+  type: EnemyType;
+  realm: RealmName;
+  encounterId: string;
+  encounterKind: EnemyEncounterKind;
+  guardianTreeId?: string;
+  origin: Vector3;
+  difficulty: DifficultySettings;
+};
+
+type OwnedMaterial = {
+  material: StandardMaterial;
+  diffuse: Color3;
+  emissive: Color3;
+  alpha: number;
+};
+
+const HEALTHY_COLOUR = Color3.FromHexString("#68E89A");
+const DAMAGED_COLOUR = Color3.FromHexString("#F05E67");
+const HEALTH_BACK_COLOUR = Color3.FromHexString("#17151D");
+const MELEE_BODY_COLOUR = Color3.FromHexString("#B84555");
+const MELEE_ACCENT_COLOUR = Color3.FromHexString("#6A1F2C");
+const MELEE_WEAPON_COLOUR = Color3.FromHexString("#35181F");
+const RANGED_BODY_COLOUR = Color3.FromHexString("#6550B8");
+const RANGED_ACCENT_COLOUR = Color3.FromHexString("#D9853F");
+const RANGED_WEAPON_COLOUR = Color3.FromHexString("#4A2A64");
+const DEATH_TINT = Color3.FromHexString("#1A1420");
+
+export class EnemyController {
+  readonly id: string;
+  readonly type: EnemyType;
+  readonly realm: RealmName;
+  readonly encounterId: string;
+  readonly encounterKind: EnemyEncounterKind;
+  readonly guardianTreeId?: string;
+  readonly origin: Vector3;
+
+  private readonly root: TransformNode;
+  private readonly visual: ChibiCharacterVisual;
+  private readonly collisionBody: Mesh;
+  private readonly collisionMaterial: StandardMaterial;
+  private readonly healthFill: Mesh;
+  private readonly healthBarRoot: TransformNode;
+  private readonly executionRing: Mesh;
+  private readonly executionRingMaterial: StandardMaterial;
+  private readonly materials: OwnedMaterial[] = [];
+  private readonly maximumHealth: number;
+  private readonly moveSpeed: number;
+  private readonly aggressionRadius: number;
+  private readonly disengagementRadius: number;
+  private readonly attackCooldownMs: number;
+  private readonly attackRange: number;
+  private readonly outgoingDamage: number;
+  private health: number;
+  private alive = true;
+  private dying = false;
+  private deathStartedAt = 0;
+  private deathEndsAt = 0;
+  private nextAttackAt = 0;
+  private disposed = false;
+  private movingThisFrame = false;
+  private reservationToken: string | null = null;
+
+  constructor(
+    private readonly scene: Scene,
+    private readonly realms: RealmManager,
+    options: EnemyControllerOptions,
+  ) {
+    this.id = options.id;
+    this.type = options.type;
+    this.realm = options.realm;
+    this.encounterId = options.encounterId;
+    this.encounterKind = options.encounterKind;
+    this.guardianTreeId = options.guardianTreeId;
+    this.origin = options.origin.clone();
+
+    const base = ENEMY_BASE_CONFIG[this.type];
+    this.maximumHealth = enemyMaximumHealth(this.type, options.difficulty);
+    this.health = this.maximumHealth;
+    this.moveSpeed = base.moveSpeed * options.difficulty.enemyMovementSpeedMultiplier;
+    this.aggressionRadius = base.aggressionRadius * options.difficulty.enemyAggressionRadiusMultiplier;
+    this.disengagementRadius = base.disengagementRadius * options.difficulty.enemyAggressionRadiusMultiplier;
+    this.attackCooldownMs = base.attackCooldownMs * options.difficulty.enemyAttackCooldownMultiplier;
+    this.attackRange = this.type === "MELEE" ? ENEMY_BASE_CONFIG.MELEE.attackRange : 0;
+    this.outgoingDamage = enemyOutgoingDamage(this.type, options.difficulty);
+
+    this.root = new TransformNode(`enemy-${this.id}`, scene);
+    this.root.parent = realms.getRealmRoot(this.realm);
+    this.root.metadata = {
+      enemy: true,
+      enemyId: this.id,
+      enemyType: this.type,
+      encounterId: this.encounterId,
+      encounterKind: this.encounterKind,
+      guardianTreeId: this.guardianTreeId,
+      realm: this.realm,
+      cameraOccluder: false,
+    };
+
+    this.collisionBody = MeshBuilder.CreateCapsule(`enemy-${this.id}-collision`, {
+      height: 1.8,
+      radius: .43,
+      tessellation: 7,
+      subdivisions: 1,
+    }, scene);
+    this.collisionBody.parent = this.root;
+    this.collisionBody.position.copyFrom(this.origin);
+    this.collisionBody.isPickable = false;
+    this.collisionBody.checkCollisions = true;
+    this.collisionBody.ellipsoid.set(.42, .9, .42);
+    this.collisionBody.ellipsoidOffset.set(0, 0, 0);
+    this.collisionMaterial = new StandardMaterial(`enemy-${this.id}-collision-material`, scene);
+    this.collisionMaterial.alpha = 0;
+    this.collisionMaterial.disableLighting = true;
+    this.collisionMaterial.disableDepthWrite = true;
+    this.collisionBody.material = this.collisionMaterial;
+    this.applyMeshMetadata(this.collisionBody, "collision");
+
+    this.visual = new ChibiCharacterVisual(scene, {
+      parent: this.collisionBody,
+      namePrefix: `enemy-${this.id}`,
+      bodyColor: this.type === "MELEE" ? MELEE_BODY_COLOUR : RANGED_BODY_COLOUR,
+      accentColor: this.type === "MELEE" ? MELEE_ACCENT_COLOUR : RANGED_ACCENT_COLOUR,
+      weaponColor: this.type === "MELEE" ? MELEE_WEAPON_COLOUR : RANGED_WEAPON_COLOUR,
+      weaponType: this.type === "MELEE" ? "sword" : "staff",
+      scale: this.type === "MELEE" ? 1.04 : .98,
+      renderingGroupId: 0,
+    });
+
+    this.healthBarRoot = new TransformNode(`enemy-${this.id}-health-bar`, scene);
+    this.healthBarRoot.parent = this.collisionBody;
+    this.healthBarRoot.position.y = 1.34;
+    const healthBack = MeshBuilder.CreatePlane(`enemy-${this.id}-health-back`, {
+      width: 1.18,
+      height: .13,
+      sideOrientation: Mesh.DOUBLESIDE,
+    }, scene);
+    healthBack.parent = this.healthBarRoot;
+    healthBack.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    healthBack.material = this.createMaterial(
+      `enemy-${this.id}-health-back-material`,
+      HEALTH_BACK_COLOUR,
+      HEALTH_BACK_COLOUR.scale(.12),
+    ).material;
+    this.configureVisualMesh(healthBack, "health-back");
+
+    this.healthFill = MeshBuilder.CreatePlane(`enemy-${this.id}-health-fill`, {
+      width: 1.08,
+      height: .075,
+      sideOrientation: Mesh.DOUBLESIDE,
+    }, scene);
+    this.healthFill.parent = this.healthBarRoot;
+    this.healthFill.position.z = -.012;
+    this.healthFill.billboardMode = Mesh.BILLBOARDMODE_ALL;
+    this.healthFill.material = this.createMaterial(
+      `enemy-${this.id}-health-fill-material`,
+      HEALTHY_COLOUR,
+      HEALTHY_COLOUR.scale(.45),
+    ).material;
+    this.configureVisualMesh(this.healthFill, "health-fill");
+    this.executionRing = MeshBuilder.CreateTorus(`enemy-${this.id}-execution-ring`, {
+      diameter: 1.42,
+      thickness: .055,
+      tessellation: 28,
+    }, scene);
+    this.executionRing.parent = this.collisionBody;
+    this.executionRing.position.y = -.87;
+    this.executionRing.isPickable = false;
+    this.executionRing.checkCollisions = false;
+    this.executionRing.setEnabled(false);
+    this.executionRing.metadata = { enemy: true, enemyId: this.id, enemyPart: "execution-ring", realm: this.realm, cameraOccluder: false };
+    this.executionRingMaterial = new StandardMaterial(`enemy-${this.id}-execution-ring-material`, scene);
+    this.executionRingMaterial.disableLighting = true;
+    this.executionRingMaterial.emissiveColor = Color3.FromHexString("#F2C15E");
+    this.executionRingMaterial.alpha = .92;
+    this.executionRing.material = this.executionRingMaterial;
+    this.updateHealthBar();
+  }
+
+  get isAlive() { return this.alive; }
+  get isDying() { return this.dying; }
+  get currentHealth() { return this.health; }
+  get maxHealth() { return this.maximumHealth; }
+  get position() { return this.collisionBody.getAbsolutePosition().clone(); }
+  get isAtOrigin() { return planarDistanceSquared(this.position, this.origin) <= ENEMY_RETURN_TOLERANCE ** 2; }
+  get isReserved() { return this.reservationToken !== null; }
+  isReservedBy(token: string) { return this.reservationToken === token; }
+
+  reserve(token: string) {
+    if (!this.alive || this.reservationToken && this.reservationToken !== token) return false;
+    this.reservationToken = token;
+    this.nextAttackAt = Number.POSITIVE_INFINITY;
+    return true;
+  }
+
+  releaseReservation(token: string) {
+    if (this.reservationToken !== token) return;
+    this.reservationToken = null;
+    this.nextAttackAt = 0;
+  }
+
+  setExecutionTargetable(active: boolean) {
+    const enabled = active && this.alive && !this.dying;
+    this.executionRing.setEnabled(enabled);
+    this.collisionBody.isPickable = enabled;
+  }
+
+  detectsPlayer(playerPosition: Vector3) {
+    return this.alive && planarDistanceSquared(this.position, playerPosition) <= this.aggressionRadius ** 2;
+  }
+
+  isWithinDisengagement(playerPosition: Vector3) {
+    return this.alive && planarDistanceSquared(this.position, playerPosition) <= this.disengagementRadius ** 2;
+  }
+
+  update(
+    deltaSeconds: number,
+    now: number,
+    groupEngaged: boolean,
+    playerPosition: Vector3,
+    player: PlayerDamageTarget,
+  ): EnemyUpdateResult {
+    this.movingThisFrame = false;
+    let projectile: EnemyProjectileLaunch | null = null;
+    if (this.alive && !this.disposed && !player.isDead && !this.reservationToken) {
+      if (!groupEngaged) {
+        this.returnToOrigin(deltaSeconds);
+      } else if (this.type === "MELEE") {
+        this.updateMelee(deltaSeconds, now, playerPosition, player);
+      } else {
+        projectile = this.updateRanged(deltaSeconds, now, playerPosition);
+      }
+    }
+    this.updateVisualState(now, deltaSeconds);
+    return { projectile };
+  }
+
+  takeDamage(amount: number, now: number): EnemyHitResult | null {
+    if (!this.alive || amount <= 0 || this.disposed) return null;
+    this.health = Math.max(0, this.health - amount);
+    this.visual.playHit(now);
+    const killed = this.health <= 0;
+    if (killed) this.beginDeath(now);
+    this.updateHealthBar();
+    return {
+      enemyId: this.id,
+      enemyType: this.type,
+      encounterId: this.encounterId,
+      encounterKind: this.encounterKind,
+      realm: this.realm,
+      guardianTreeId: this.guardianTreeId,
+      damage: amount,
+      remainingHealth: this.health,
+      killed,
+    };
+  }
+
+  resetToOrigin() {
+    if (!this.alive || this.disposed) return;
+    this.collisionBody.position.copyFrom(this.origin);
+    this.collisionBody.rotation.y = 0;
+    this.health = this.maximumHealth;
+    this.nextAttackAt = 0;
+    this.reservationToken = null;
+    this.setExecutionTargetable(false);
+    this.visual.resetPose();
+    this.visual.setEnabled(true);
+    this.restoreMaterialState();
+    this.updateHealthBar();
+  }
+
+  stopCombat() {
+    this.nextAttackAt = 0;
+    this.reservationToken = null;
+    this.setExecutionTargetable(false);
+  }
+
+  debugLine() {
+    const state = this.alive ? "alive" : this.dying ? "dying" : "dead";
+    return `${this.id} ${this.type} ${this.realm} ${state} hp ${this.health}/${this.maximumHealth} origin ${this.isAtOrigin}`;
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.visual.dispose();
+    this.executionRing.dispose(false, false);
+    this.executionRingMaterial.dispose(false, false);
+    this.root.dispose(false);
+    this.collisionMaterial.dispose(false, false);
+    for (const { material } of this.materials) material.dispose(false, false);
+    this.materials.length = 0;
+  }
+
+  private updateMelee(
+    deltaSeconds: number,
+    now: number,
+    playerPosition: Vector3,
+    player: PlayerDamageTarget,
+  ) {
+    const direction = planarDirection(this.position, playerPosition);
+    const distance = planarDistance(this.position, playerPosition);
+    this.face(direction);
+    if (distance > this.attackRange) {
+      this.tryMove(direction, this.moveSpeed, deltaSeconds);
+      return;
+    }
+    if (now < this.nextAttackAt || player.isDead) return;
+    this.nextAttackAt = now + this.attackCooldownMs;
+    player.applyDamage(this.outgoingDamage, this.damageSource("ENEMY_MELEE"), now);
+    this.visual.playAttack("basic", now);
+  }
+
+  private updateRanged(deltaSeconds: number, now: number, playerPosition: Vector3) {
+    const config = ENEMY_BASE_CONFIG.RANGED;
+    const direction = planarDirection(this.position, playerPosition);
+    const distance = planarDistance(this.position, playerPosition);
+    this.face(direction);
+
+    if (distance > config.preferredMaximumRange) {
+      this.tryMove(direction, this.moveSpeed, deltaSeconds);
+    } else if (distance < config.preferredMinimumRange) {
+      // Try a direct retreat first; tryMove fans out to either side when the
+      // authored surface, map edge, tree clearance, or blocker rejects it.
+      this.tryMove(direction.scale(-1), this.moveSpeed, deltaSeconds);
+    }
+
+    if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt) return null;
+    this.nextAttackAt = now + this.attackCooldownMs;
+    this.visual.playAttack("basic", now);
+    return {
+      origin: this.position.add(new Vector3(0, .32, 0)),
+      target: playerPosition.add(new Vector3(0, .12, 0)),
+      damage: this.outgoingDamage,
+      source: this.damageSource("ENEMY_PROJECTILE"),
+    };
+  }
+
+  private returnToOrigin(deltaSeconds: number) {
+    const direction = planarDirection(this.position, this.origin);
+    if (planarDistanceSquared(this.position, this.origin) <= ENEMY_RETURN_TOLERANCE ** 2) {
+      this.collisionBody.position.copyFrom(this.origin);
+      return;
+    }
+    this.face(direction);
+    this.tryMove(direction, this.moveSpeed * .82, deltaSeconds);
+  }
+
+  private tryMove(direction: Vector3, speed: number, deltaSeconds: number) {
+    if (direction.lengthSquared() < .000001) return false;
+    const normalized = direction.normalize();
+    const distance = Math.max(0, speed * deltaSeconds);
+    const current = this.position;
+    const steeringAngles = [0, .48, -.48, .95, -.95, Math.PI];
+    for (const angle of steeringAngles) {
+      const steered = rotatePlanar(normalized, angle);
+      const candidate = current.add(steered.scale(distance));
+      const landing = this.realms.resolveEnemyLanding(candidate, this.realm);
+      if (!landing) continue;
+      this.collisionBody.position.copyFrom(landing.playerPosition);
+      this.movingThisFrame = true;
+      return true;
+    }
+    return false;
+  }
+
+  private face(direction: Vector3) {
+    if (direction.lengthSquared() < .000001) return;
+    this.collisionBody.rotation.y = Math.atan2(direction.x, direction.z);
+  }
+
+  private beginDeath(now: number) {
+    this.alive = false;
+    this.dying = true;
+    this.deathStartedAt = now;
+    this.deathEndsAt = now + ENEMY_DEATH_VISUAL_MS;
+    this.nextAttackAt = Number.POSITIVE_INFINITY;
+    this.reservationToken = null;
+    this.setExecutionTargetable(false);
+    this.collisionBody.checkCollisions = false;
+    this.healthBarRoot.setEnabled(false);
+  }
+
+  private updateVisualState(now: number, deltaSeconds: number) {
+    if (this.dying) {
+      const progress = Math.max(0, Math.min(1, (now - this.deathStartedAt) / ENEMY_DEATH_VISUAL_MS));
+      this.visual.root.scaling.set(1 + progress * .12, Math.max(.08, 1 - progress), 1 + progress * .12);
+      this.visual.setTint(DEATH_TINT, .7, 1 - progress);
+      this.visual.update(now, deltaSeconds, false);
+      this.visual.root.position.y -= progress * .22;
+      if (now >= this.deathEndsAt) {
+        this.dying = false;
+        this.root.setEnabled(false);
+      }
+      return;
+    }
+
+    this.visual.update(now, deltaSeconds, this.movingThisFrame);
+  }
+
+  private updateHealthBar() {
+    const ratio = Math.max(0, Math.min(1, this.health / Math.max(1, this.maximumHealth)));
+    this.healthFill.scaling.x = Math.max(.001, ratio);
+    this.healthFill.position.x = (ratio - 1) * .54;
+    const material = this.healthFill.material;
+    if (material instanceof StandardMaterial) {
+      const colour = Color3.Lerp(DAMAGED_COLOUR, HEALTHY_COLOUR, ratio);
+      material.diffuseColor.copyFrom(colour);
+      material.emissiveColor.copyFrom(colour.scale(.45));
+    }
+  }
+
+  private createMaterial(
+    name: string,
+    diffuse: Color3,
+    emissive: Color3,
+  ) {
+    const material = new StandardMaterial(name, this.scene);
+    material.diffuseColor.copyFrom(diffuse);
+    material.emissiveColor.copyFrom(emissive);
+    material.specularColor.set(.08, .08, .08);
+    const owned = {
+      material,
+      diffuse: diffuse.clone(),
+      emissive: emissive.clone(),
+      alpha: material.alpha,
+    };
+    this.materials.push(owned);
+    return owned;
+  }
+
+  private configureVisualMesh(mesh: Mesh, part: string) {
+    mesh.isPickable = false;
+    mesh.checkCollisions = false;
+    mesh.receiveShadows = false;
+    this.applyMeshMetadata(mesh, part);
+  }
+
+  private applyMeshMetadata(mesh: Mesh, part: string) {
+    mesh.metadata = {
+      enemy: true,
+      enemyId: this.id,
+      enemyType: this.type,
+      encounterId: this.encounterId,
+      encounterKind: this.encounterKind,
+      guardianTreeId: this.guardianTreeId,
+      enemyPart: part,
+      realm: this.realm,
+      cameraOccluder: false,
+    };
+  }
+
+  private damageSource(kind: EnemyDamageSource["kind"]): EnemyDamageSource {
+    return {
+      kind,
+      enemyId: this.id,
+      enemyType: this.type,
+      encounterId: this.encounterId,
+      realm: this.realm,
+      guardianTreeId: this.guardianTreeId,
+    };
+  }
+
+  private restoreMaterialState() {
+    for (const owned of this.materials) {
+      owned.material.diffuseColor.copyFrom(owned.diffuse);
+      owned.material.emissiveColor.copyFrom(owned.emissive);
+      owned.material.alpha = owned.alpha;
+    }
+  }
+}
+
+function planarDirection(from: Vector3, to: Vector3) {
+  const result = new Vector3(to.x - from.x, 0, to.z - from.z);
+  if (result.lengthSquared() > .000001) result.normalize();
+  return result;
+}
+
+function planarDistance(a: Vector3, b: Vector3) {
+  return Math.sqrt(planarDistanceSquared(a, b));
+}
+
+function planarDistanceSquared(a: Vector3, b: Vector3) {
+  return (a.x - b.x) ** 2 + (a.z - b.z) ** 2;
+}
+
+function rotatePlanar(direction: Vector3, angle: number) {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  return new Vector3(
+    direction.x * cosine - direction.z * sine,
+    0,
+    direction.x * sine + direction.z * cosine,
+  );
+}

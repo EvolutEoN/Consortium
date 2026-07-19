@@ -1,21 +1,33 @@
 import { Engine, Scene, UniversalCamera, Vector3 } from "@babylonjs/core";
 import { AbilityController } from "./AbilityController";
+import { ChainExecutionController } from "./ChainExecutionController";
 import { CameraOcclusionController } from "./CameraOcclusionController";
+import { PLAYER_DEATH_RESPAWN_MS, PLAYER_PIT_RESPAWN_MS } from "./CombatConfig";
+import {
+  DIFFICULTY_SETTINGS,
+  retainHardDifficultyForRestart,
+  takeRestartDifficulty,
+} from "./DifficultyConfig";
+import type { DifficultyId, DifficultySettings } from "./DifficultyConfig";
+import { EnemyEncounterManager } from "./EnemyEncounterManager";
 import { FogOfWarController } from "./FogOfWarController";
+import type { RealmName } from "./ForestMap";
 import { InputManager } from "./InputManager";
 import { IsometricCameraController } from "./IsometricCameraController";
 import { LEVEL_NORTH_VECTOR } from "./Level1Config";
 import { LEVEL1_ASSET_REVISION, LEVEL1_ASSET_URL, Level1Loader } from "./Level1Loader";
 import { MinimapController } from "./MinimapController";
 import { PlayerController } from "./PlayerController";
+import { PlayerCombatController } from "./PlayerCombatController";
+import type { PlayerDeathEvent } from "./PlayerCombatController";
 import { RealmManager } from "./RealmManager";
 import {
   REALM_COLLAPSE_EFFECT_MS,
   TORN_REALM_CRITICAL_MS,
   TORN_REALM_URGENT_MS,
 } from "./RealmTimingConfig";
-import { RoyalArtsController } from "./RoyalArtsController";
 import { StartupLoadingProgress } from "./StartupLoadingProgress";
+import { TreeAbilityController } from "./TreeAbilityController";
 import { TreeCrystalPuzzle } from "./TreeCrystalPuzzle";
 import { UIManager } from "./UIManager";
 
@@ -27,20 +39,28 @@ export class Game {
   private player!: PlayerController;
   private realms!: RealmManager;
   private treePuzzle!: TreeCrystalPuzzle;
-  private royalArts!: RoyalArtsController;
+  private treeAbilities!: TreeAbilityController;
   private input!: InputManager;
   private cameraController!: IsometricCameraController;
   private cameraOcclusion!: CameraOcclusionController;
   private abilities!: AbilityController;
+  private chainExecution!: ChainExecutionController;
+  private combat!: PlayerCombatController;
+  private enemies!: EnemyEncounterManager;
   private fogOfWar!: FogOfWarController;
   private minimap!: MinimapController;
   private loadingProgress: StartupLoadingProgress | null = null;
   private ready = false;
   private levelComplete = false;
-  private health = 100;
-  private lastHazardTick = 0;
+  private difficultyId!: DifficultyId;
+  private difficulty!: DifficultySettings;
+  private resumedHardReset = false;
   private lastObjectiveCount = -1;
   private collapseCompletesAt = 0;
+  private deathCompletesAt = 0;
+  private hardReloadTimer = 0;
+  private lastEnemyRealm: RealmName = "MAIN";
+  private lastNearbyGuardianTree: string | null = null;
   private tornWarningTier = 0;
   private validationAnchorIndex = 0;
   private validationTreeIndex = 0;
@@ -70,6 +90,12 @@ export class Game {
     console.info("Consortium startup", { assetRevision: LEVEL1_ASSET_REVISION });
     this.engine.runRenderLoop(this.renderLoop);
     try {
+      const retainedDifficulty = takeRestartDifficulty();
+      this.resumedHardReset = retainedDifficulty === "HARD";
+      this.difficultyId = retainedDifficulty ?? await this.ui.chooseDifficulty();
+      if (this.disposed) return;
+      this.difficulty = DIFFICULTY_SETTINGS[this.difficultyId];
+      this.ui.skipDifficultySelection();
       await this.initialize();
       if (this.disposed) return;
       this.ready = true;
@@ -119,6 +145,25 @@ export class Game {
     progress.complete("minimap", "Minimap and exploration fog ready.");
     this.cameraOcclusion = new CameraOcclusionController(this.scene, this.camera, level.occlusion);
     this.abilities = new AbilityController(this.canvas, this.scene, this.player, this.realms, this.fogOfWar, this.ui);
+    this.combat = new PlayerCombatController(
+      this.scene,
+      this.player,
+      this.realms,
+      this.abilities,
+      this.ui,
+      this.difficulty,
+    );
+    progress.beginPending("gameplay", "Placing combat encounters on authored surfaces...", .62);
+    this.enemies = new EnemyEncounterManager(
+      this.scene,
+      this.realms,
+      this.difficulty,
+      this.combat,
+      () => this.player.position,
+    );
+    this.combat.connectEnemyTargets(this.enemies);
+    this.abilities.setEnemyBodyBlocker((position, ignoredEnemyId) => this.enemies.isEnemyBodyBlocking(position, ignoredEnemyId));
+    this.lastEnemyRealm = this.realms.realm;
 
     progress.beginPending("scene-ready", "Compiling scene resources...", .68);
     await this.scene.whenReadyAsync();
@@ -126,20 +171,41 @@ export class Game {
     progress.complete("scene-ready", "Scene resources ready.");
 
     // Input-owning controllers are created only after the scene is ready.
-    progress.beginPending("gameplay", "Activating player controls and Royal Arts...", .72);
+    progress.beginPending("gameplay", "Activating player controls and combat abilities...", .72);
     this.cameraController = new IsometricCameraController(this.canvas, this.camera, this.player.position);
-    this.royalArts = new RoyalArtsController(
+    this.treeAbilities = new TreeAbilityController(
       this.canvas,
       this.scene,
       this.player,
       this.realms,
       this.treePuzzle,
+      this.enemies,
       this.ui,
     );
-    this.input = new InputManager(this.canvas, this.scene, this.player, this.realms, this.ui, this.royalArts, this.abilities);
-    progress.complete("gameplay", "Player controls and Royal Arts ready.");
+    this.chainExecution = new ChainExecutionController(
+      this.canvas,
+      this.scene,
+      this.player,
+      this.combat,
+      this.abilities,
+      this.realms,
+      this.enemies,
+      this.ui,
+    );
+    this.input = new InputManager(
+      this.canvas,
+      this.scene,
+      this.player,
+      this.realms,
+      this.ui,
+      this.treeAbilities,
+      this.abilities,
+      this.chainExecution,
+      this.combat,
+    );
+    progress.complete("gameplay", "Player controls and combat abilities ready.");
     if ((import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV) this.installValidationShortcuts();
-    this.ui.setObjective("OBJECTIVE: CLEANSE THE FIVE ANCIENT TREES — 0 / 5");
+    this.ui.setObjective("OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — 0 / 5");
     console.info("Level 1 authored GLB ready", {
       asset: LEVEL1_ASSET_URL,
       revision: LEVEL1_ASSET_REVISION,
@@ -172,6 +238,9 @@ export class Game {
     }));
     await progress.settle();
     this.abilities.setReady(true);
+    this.combat.setReady(true);
+    this.chainExecution.setReady(true);
+    if (this.resumedHardReset) this.ui.showMessage("HARD MODE — NEW RUN STARTED", 1800, 5);
   }
 
   private installValidationShortcuts() {
@@ -185,12 +254,19 @@ export class Game {
     this.disposed = true;
     this.ready = false;
     this.collapseCompletesAt = 0;
+    this.deathCompletesAt = 0;
+    window.clearTimeout(this.hardReloadTimer);
+    this.hardReloadTimer = 0;
     this.engine.stopRenderLoop(this.renderLoop);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("keydown", this.onValidationKeyDown);
     this.input?.dispose();
+    this.chainExecution?.dispose();
+    this.enemies?.dispose();
+    this.combat?.dispose();
     this.abilities?.dispose();
-    this.royalArts?.dispose();
+    this.treeAbilities?.dispose();
+    this.player?.dispose();
     this.cameraController?.dispose();
     this.cameraOcclusion?.dispose();
     this.minimap?.dispose();
@@ -214,19 +290,29 @@ export class Game {
       const index = this.validationAnchorIndex++ % this.realms.anchors.length;
       this.player.teleportForValidation(this.realms.getValidationAnchor(index));
       this.abilities.onRelocation();
+      this.chainExecution.onRealmChanged();
       this.ui.showMessage(`DEV VALIDATION — SPLIT PLATE ${index + 1}`, 900);
     } else if (event.key === "F7") {
       const index = this.validationTreeIndex++ % this.realms.treeSites.length;
       this.player.teleportForValidation(this.realms.getValidationTree(index));
       this.abilities.onRelocation();
+      this.chainExecution.onRealmChanged();
       this.ui.showMessage(`DEV VALIDATION — TREE ${index + 1}`, 900);
     } else if (event.key === "F8") {
-      this.player.teleportForValidation(this.realms.getValidationPit(), true);
-      this.abilities.onRelocation();
-      this.ui.showMessage("DEV VALIDATION — PIT", 900);
+      try {
+        this.player.teleportForValidation(this.realms.getValidationPit(), true);
+        this.abilities.onRelocation();
+        this.chainExecution.onRealmChanged();
+        this.ui.showMessage("DEV VALIDATION — AUTHORED PIT", 900);
+      } catch (error) {
+        console.warn("Authored pit validation is unavailable; exercising the lethal pit pipeline directly.", error);
+        this.combat.applyPitDeath();
+        this.ui.showMessage("DEV VALIDATION — PIT DEATH PIPELINE (NO AUTHORED PIT SURFACE)", 1_200);
+      }
     } else if (event.key === "F9") {
       this.player.teleportForValidation(this.realms.getValidationExit());
       this.abilities.onRelocation();
+      this.chainExecution.onRealmChanged();
       this.ui.showMessage("DEV VALIDATION — EXIT", 900);
     } else if (event.key === "F10") {
       this.completeObjectiveForValidation();
@@ -268,25 +354,34 @@ export class Game {
     if (this.ready && !this.levelComplete) {
       const delta = Math.min(this.engine.getDeltaTime() / 1000, .05);
       const now = performance.now();
-      this.realms.update(now);
-      if (this.realms.takeTornCollapseEvent()) this.beginTornCollapse(now);
+      if (!this.combat.isDead) {
+        this.realms.update(now);
+        if (this.realms.takeTornCollapseEvent()) this.beginTornCollapse(now);
+      }
       if (this.collapseCompletesAt > 0 && now >= this.collapseCompletesAt) this.completeTornCollapse();
       this.input.update(now);
-      if (!this.abilities.isTimeShifting) this.player.update(delta, this.realms);
+      this.chainExecution.update(now);
+      if (!this.abilities.isTimeShifting && !this.chainExecution.isActive) this.player.update(delta, this.realms);
+      if (this.player.takeFallEvent()) this.combat.applyPitDeath(now);
       this.abilities.update(now);
+      this.combat.update(now);
+      if (this.lastEnemyRealm !== this.realms.realm) {
+        this.lastEnemyRealm = this.realms.realm;
+        this.enemies.onRealmChanged();
+      }
+      if (!this.realms.isCollapsing && this.collapseCompletesAt <= 0) this.enemies.update(delta, now);
       this.player.updateAbilityVisuals(now);
       this.fogOfWar.update(now, this.realms.realm, this.player.position);
       this.cameraController.update(delta, this.player.position);
       this.treePuzzle.update(this.realms.realm, this.player.position, this.cameraController.yaw);
       this.minimap.update(now, this.realms.realm, this.player.position, this.player.mesh.rotation.y);
       this.cameraOcclusion.update(delta, this.player.position, this.realms.realm);
-      if (this.player.takeFallEvent()) {
-        this.input.cancelHeldMovement();
-        this.abilities.onPlayerDeath(now);
-        this.royalArts.onPlayerDeath(now);
-        this.ui.showMessage("THE PIT CLAIMS YOU — RETURNING TO SAFE GROUND", 1500);
-      }
-      this.royalArts.update(now);
+      this.treeAbilities.update(now);
+      this.processEnemyEvents();
+
+      const deathEvent = this.combat.takeDeathEvent();
+      if (deathEvent) this.beginPlayerDeath(deathEvent, now);
+      if (this.deathCompletesAt > 0 && now >= this.deathCompletesAt) this.completePlayerDeath(now);
 
       if (this.treePuzzle.takeStabilizedEvent()) {
         this.ui.showForestStabilized();
@@ -294,40 +389,111 @@ export class Game {
       }
       if (!this.levelComplete
         && !this.abilities.isTimeShifting
+        && !this.combat.isDead
         && this.realms.isExitActive
         && !this.player.isFalling
         && this.realms.isAtExit(this.player.position)) {
         this.levelComplete = true;
         this.input.cancelHeldMovement();
-        this.royalArts.onLevelComplete();
+        this.treeAbilities.onLevelComplete();
         this.abilities.onLevelComplete(now);
+        this.chainExecution.onLevelComplete(now);
+        this.combat.onLevelComplete(now);
+        this.enemies.onLevelComplete();
         this.realms.stopTimersForLevelComplete();
         this.collapseCompletesAt = 0;
         this.player.lockControls();
         this.ui.showLevelComplete();
       }
 
-      this.updateHazard();
       this.updateUi(now);
     }
     this.scene.render();
   }
 
-  private updateHazard() {
-    if (this.abilities.isTimeShifting) return;
-    const now = performance.now();
-    if (this.realms.isInHazard(this.player.position) && now - this.lastHazardTick > 450) {
-      this.lastHazardTick = now;
-      this.health = Math.max(1, this.health - 4);
-      this.ui.setHealth(this.health);
-      this.ui.showMessage("Hazard: reality burns");
+  private processEnemyEvents() {
+    let message: { text: string; duration: number; priority: number } | null = null;
+    for (const event of this.enemies.takeEvents()) {
+      if (event.type === "enemy-hit" && !event.hit.killed) {
+        if (!message || message.priority < 1) message = { text: "ENEMY HIT", duration: 550, priority: 1 };
+      } else if (event.type === "enemy-killed") {
+        if (!message || message.priority < 2) message = { text: "ENEMY KILLED", duration: 850, priority: 2 };
+      } else if (event.type === "guardian-progress") {
+        if (!message || message.priority <= 3) {
+          message = {
+            text: `TREE GUARDIANS — ${event.defeated} / ${event.total} DEFEATED`,
+            duration: 1_250,
+            priority: 3,
+          };
+        }
+      } else if (event.type === "guardian-cleared") {
+        this.tornWarningTier = 0;
+        message = {
+          text: "TREE GUARDIANS DEFEATED — REALM STABILITY RESTORED TO 30 SECONDS",
+          duration: 2_200,
+          priority: 4,
+        };
+      }
     }
+    if (message) this.ui.showMessage(message.text, message.duration, message.priority);
+  }
+
+  private beginPlayerDeath(event: PlayerDeathEvent, now: number) {
+    if (this.deathCompletesAt > 0) return;
+    this.input.cancelHeldMovement();
+    this.abilities.onPlayerDeath(now);
+    this.chainExecution.onPlayerDeath(now);
+    this.treeAbilities.onPlayerDeath(now);
+    this.enemies.onPlayerDeath();
+    this.deathCompletesAt = now + (event.source === "PIT" ? PLAYER_PIT_RESPAWN_MS : PLAYER_DEATH_RESPAWN_MS);
+    if (this.difficultyId === "HARD") {
+      this.ui.showMessage(event.source === "PIT"
+        ? "PIT DEATH — HARD RUN RESETTING"
+        : "PLAYER DEFEATED — HARD RUN RESETTING", 1_500, 6);
+    } else {
+      this.ui.showMessage(event.source === "PIT"
+        ? "THE PIT CLAIMS YOU — RETURNING TO MAIN SPAWN"
+        : "PLAYER DEFEATED — RETURNING TO MAIN SPAWN", 1_500, 6);
+    }
+  }
+
+  private completePlayerDeath(now: number) {
+    if (this.deathCompletesAt <= 0) return;
+    this.deathCompletesAt = 0;
+    if (this.difficultyId === "HARD") {
+      retainHardDifficultyForRestart();
+      this.ui.showMessage("HARD MODE — FULL RUN RESET", 1_200, 6);
+      this.hardReloadTimer = window.setTimeout(() => window.location.reload(), 220);
+      return;
+    }
+
+    const previousRealm = this.realms.realm;
+    const spawn = this.realms.returnToMainAfterPlayerDeath();
+    this.player.setMovementProfile("MAIN");
+    this.player.respawnAfterDeath(spawn);
+    this.combat.finishEasyRespawn(now);
+    this.enemies.resetAmbientEnemiesAfterEasyDeath();
+    if (previousRealm !== "MAIN" || this.lastEnemyRealm !== "MAIN") this.enemies.onRealmChanged();
+    this.lastEnemyRealm = "MAIN";
+    this.abilities.onRelocation(now);
+    this.chainExecution.onRealmChanged(now);
+    this.fogOfWar.revealImmediately(now, "MAIN", this.player.position);
+    this.tornWarningTier = 0;
+    this.ui.showMessage("EASY MODE — RESPAWNED AT MAIN SPAWN WITH PROGRESS PRESERVED", 1_900, 6);
   }
 
   private updateUi(now: number) {
     const position = this.player.position;
     const destination = this.player.currentDestination;
     const inAnchor = this.realms.anchorAtPlayer(position);
+    const nearbyGuardian = this.enemies.nearbyGuardian(position);
+    const guardedTree = nearbyGuardian && !nearbyGuardian.cleared ? nearbyGuardian.treeId : null;
+    if (guardedTree !== this.lastNearbyGuardianTree) {
+      this.lastNearbyGuardianTree = guardedTree;
+      if (nearbyGuardian && !nearbyGuardian.cleared) {
+        this.ui.showMessage(`TREE GUARDIANS — ${nearbyGuardian.remaining} / 5 REMAIN`, 1_250, 2);
+      }
+    }
     this.ui.setRealm(this.realms.realm);
     const shiftCooldownRemaining = this.realms.getShiftCooldownRemainingMs(now);
     this.ui.setPrompt(
@@ -344,7 +510,7 @@ export class Game {
 
     if (!this.treePuzzle.isComplete && this.lastObjectiveCount !== this.treePuzzle.totalCleansed) {
       this.lastObjectiveCount = this.treePuzzle.totalCleansed;
-      this.ui.setObjective(`OBJECTIVE: CLEANSE THE FIVE ANCIENT TREES — ${this.lastObjectiveCount} / 5`);
+      this.ui.setObjective(`OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — ${this.lastObjectiveCount} / 5`);
     }
 
     const stats = this.realms.statistics;
@@ -352,7 +518,10 @@ export class Game {
     const enabledRoots = importedRoots.filter((node) => node.isEnabled());
     this.ui.setDebug([
       "DEBUG (toggle with `)",
+      `Difficulty: ${this.difficulty.label.toUpperCase()}`,
       `Realm: ${this.realms.realm}`,
+      this.combat.debugLine(now),
+      this.enemies.debugLine(position),
       `Movement speed: ${this.player.moveSpeed.toFixed(1)}`,
       `Realm plate step: ${stats.realmPlateCollisionHeight.toFixed(3)} / player max ${this.player.maxStepHeight.toFixed(3)}`,
       `Player yaw: ${(this.player.mesh.rotation.y * 180 / Math.PI).toFixed(1)}`,
@@ -371,8 +540,9 @@ export class Game {
       this.cameraOcclusion.debugLine(),
       this.fogOfWar.debugLine(),
       this.minimap.debugLine(),
-      this.royalArts.debugLine(),
+      this.treeAbilities.debugLine(),
       this.abilities.debugLine(now),
+      this.chainExecution.debugLine(now),
       `Authored density placements: ${stats.procMarkersReplaced} / ${stats.procMarkersFound}`,
       `Ancient source: ${stats.ancientTreeMeshCount} tree meshes + ${stats.ancientCrystalMeshCount} crystal meshes | authored GLB height × ${stats.ancientTreeHeightScale.toFixed(2)}`,
       `Imported roots: ${importedRoots.length} total / ${enabledRoots.length} enabled (${enabledRoots.map((node) => node.metadata?.realm).join(",") || "none"})`,
@@ -387,10 +557,12 @@ export class Game {
   private beginTornCollapse(now: number) {
     this.input.cancelHeldMovement();
     this.abilities.onPlayerDeath(now);
+    this.chainExecution.onPlayerDeath(now);
+    this.enemies.onPlayerDeath();
     this.player.beginRealmCollapseDeath();
-    this.royalArts.onRealmCollapse(now);
+    this.treeAbilities.onRealmCollapse(now);
     this.ui.playRealmCollapseEffect(REALM_COLLAPSE_EFFECT_MS);
-    this.ui.showMessage("TORN REALM COLLAPSED — RETURNING TO MAIN", REALM_COLLAPSE_EFFECT_MS);
+    this.ui.showMessage("TORN REALM COLLAPSED — RETURNING TO MAIN", REALM_COLLAPSE_EFFECT_MS, 5);
     this.collapseCompletesAt = now + REALM_COLLAPSE_EFFECT_MS;
   }
 
@@ -399,6 +571,9 @@ export class Game {
     this.player.setMovementProfile(this.realms.realm);
     this.player.respawnAfterRealmCollapse(respawn);
     this.abilities.onRelocation();
+    this.chainExecution.onRealmChanged();
+    this.enemies.onRealmChanged();
+    this.lastEnemyRealm = this.realms.realm;
     this.collapseCompletesAt = 0;
     this.tornWarningTier = 0;
   }
@@ -408,12 +583,16 @@ export class Game {
       this.tornWarningTier = 0;
       return;
     }
+    if (remaining > TORN_REALM_URGENT_MS) {
+      this.tornWarningTier = 0;
+      return;
+    }
     if (remaining <= TORN_REALM_CRITICAL_MS && this.tornWarningTier < 2) {
       this.tornWarningTier = 2;
-      this.ui.showMessage("REALM COLLAPSE IMMINENT — FIND A SPLIT PLATE", 1800);
+      this.ui.showMessage("REALM COLLAPSE IMMINENT — FIND A SPLIT PLATE", 1800, 3);
     } else if (remaining <= TORN_REALM_URGENT_MS && this.tornWarningTier < 1) {
       this.tornWarningTier = 1;
-      this.ui.showMessage("TORN REALM UNSTABLE — 10 SECONDS REMAIN", 1500);
+      this.ui.showMessage("TORN REALM UNSTABLE — 10 SECONDS REMAIN", 1500, 3);
     }
   }
 }

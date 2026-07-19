@@ -2,7 +2,7 @@ import { Color3, Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs
 import type { Scene } from "@babylonjs/core";
 import type { TreeSite } from "./ForestMap";
 import type { RealmName, RealmManager } from "./RealmManager";
-import { SCAN_REVEAL_DURATION_MS } from "./RoyalArtsConfig";
+import { SCAN_REVEAL_DURATION_MS } from "./TreeAbilityConfig";
 import { TreeCrystal } from "./TreeCrystal";
 
 export type CrystalOutcome = "correct" | "wrong" | "cleansed" | "locked";
