@@ -1,0 +1,20 @@
+{
+  "name": "consortium",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A realm-shifting action-adventure prototype built with Babylon.js.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^8.0.0",
+    "@babylonjs/loaders": "^8.56.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vite": "^7.0.0"
+  }
+}

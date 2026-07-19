@@ -1,0 +1,37 @@
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+.vite/
+.cache/
+coverage/
+
+# Logs and runtime diagnostics
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local secrets and machine-specific settings
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files and local validation captures
+*.tmp
+*.temp
+*.bak
+*.autosave
+tmp-*.png
+/public/assets/**/*.log
+
+# Local authoring sources and 3ds Max backups; the runtime-ready assets in
+# public/assets/ are deliberately tracked.
+/Game Assets/
+/* 3Ds Max/

@@ -1,0 +1,2 @@
+# Large runtime models must be stored in Git LFS.
+*.glb filter=lfs diff=lfs merge=lfs -text

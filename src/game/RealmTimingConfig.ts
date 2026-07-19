@@ -1,0 +1,5 @@
+export const SPLIT_PLATE_COOLDOWN_MS = 10_000;
+export const TORN_REALM_DURATION_MS = 30_000;
+export const TORN_REALM_URGENT_MS = 10_000;
+export const TORN_REALM_CRITICAL_MS = 5_000;
+export const REALM_COLLAPSE_EFFECT_MS = 850;

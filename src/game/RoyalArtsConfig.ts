@@ -1,0 +1,4 @@
+export const SCAN_REVEAL_DURATION_MS = 5_000;
+export const SCAN_COOLDOWN_MS = 10_000;
+export const CLEANSE_CHARGE_DURATION_MS = 10_000;
+export const CLEANSE_CHARGE_COOLDOWN_MS = 20_000;
