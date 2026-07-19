@@ -12,11 +12,11 @@ export const EASY_BASIC_ASSIST_FINAL_DISTANCE = BASIC_ATTACK_RANGE - .1;
 
 export const ARC_SLASH_DAMAGE = 2;
 export const ARC_SLASH_RANGE = 3.5;
-export const ARC_SLASH_ARC_DEGREES = 140;
+export const ARC_SLASH_ARC_DEGREES = 175;
 export const ARC_SLASH_COOLDOWN_MS = 5_000;
 export const ARC_SLASH_RECOVERY_MS = 700;
 export const ARC_SLASH_VISUAL_MS = 420;
-export const ARC_SLASH_HEAL_PER_KILL = 1;
+export const ARC_SLASH_HEAL_PER_KILL = 2;
 export const EASY_ARC_SLASH_ASSIST_CONE_DEGREES = 180;
 export const ARC_SLASH_TRAVEL_SPEED = 18;
 export const ARC_SLASH_TRAVEL_DURATION_MS = (21 / ARC_SLASH_TRAVEL_SPEED) * 1000 + 2_000;
@@ -27,7 +27,7 @@ export const PLAYER_ENEMY_HIT_RADIUS = .72;
 export const PLAYER_HIT_FLASH_MS = 260;
 export const PLAYER_DEATH_RESPAWN_MS = 850;
 export const PLAYER_PIT_RESPAWN_MS = 2_000;
-// Easy-mode recovery is deliberately slow: one point every four seconds.
-export const EASY_PASSIVE_REGEN_PER_SECOND = .25;
-export const EASY_KILL_REGEN_PER_SECOND = .25;
+export const EASY_PASSIVE_REGEN_PER_SECOND = .5;
+export const EASY_KILL_REGEN_PER_SECOND = .5;
+export const HARD_PASSIVE_REGEN_PER_SECOND = .25;
 export const EASY_KILL_REGEN_DURATION_MS = 5_000;

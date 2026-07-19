@@ -38,7 +38,12 @@ body { margin: 0; overflow: hidden; }
 @keyframes time-shift-screen { from { filter: hue-rotate(-8deg) saturate(1.05); } to { filter: hue-rotate(12deg) saturate(1.35); } }
 @keyframes time-shift-lines { to { transform: translateY(18px) skewY(-5deg); } }
 .realm-name { position: absolute; top: 18px; right: 18px; bottom: auto; left: auto; padding: 10px 17px; border: 1px solid #8292ad88; background: #101725dd; box-shadow: 0 5px 20px #0007; letter-spacing: .16em; font-size: 14px; font-weight: 800; }
-.objective { position: absolute; top: calc(min(43.7vh, 329px) + 32px); left: 18px; width: min(414px, calc(100vw - 36px)); padding: 12px 14px; border: 1px solid #8292ad55; background: #101725bb; color: #dbe8ff; text-align: left; font-size: 14px; font-weight: 700; letter-spacing: .08em; }
+.objective { position: absolute; top: calc(min(43.7vh, 329px) + 32px); left: 18px; width: min(414px, calc(100vw - 36px)); min-height: 59px; padding: 12px 56px 12px 14px; border: 1px solid #8292ad55; background: #101725bb; color: #dbe8ff; text-align: left; font-size: 14px; font-weight: 700; letter-spacing: .08em; transition: transform .24s ease-in-out, box-shadow .2s; }
+.objective.collapsed { transform: translateX(calc(-100% + 48px)); box-shadow: 5px 0 18px #0008; }
+.objective-content { transition: opacity .14s ease; }
+.objective.collapsed .objective-content { opacity: 0; }
+.objective-toggle { position: absolute; top: 0; right: 0; bottom: 0; width: 46px; border: 0; border-left: 1px solid #8292ad66; background: #17243adb; color: #dbe8ff; cursor: pointer; pointer-events: auto; font: 900 21px/1 ui-monospace, monospace; transition: background .15s, color .15s; }
+.objective-toggle:hover, .objective-toggle:focus-visible { outline: none; background: #23405fd9; color: #7eeaff; }
 .objective-title { display: block; }
 .objective-trees { display: flex; gap: 8px; margin-top: 12px; }
 .objective-tree { width: 21px; height: 21px; border: 1px solid #ff8693; background: #8d2735; box-shadow: inset 0 0 0 2px #210a10, 0 0 10px #ff536544; }
@@ -63,9 +68,10 @@ body { margin: 0; overflow: hidden; }
 .ability.active { transform: translateY(-4px); border-color: #82e7ff; box-shadow: inset 0 0 22px #55cbff29, 0 0 24px #55cbff55; animation: ability-active 1s ease-in-out infinite; }
 .ability.active .ability-status, .ability.active .ability-icon { color: #a6f5ff; }
 .ability.flash { border-color: #d6ccff; box-shadow: 0 0 22px #8e76ff; transform: translateY(-4px); }
-.cooldown-shade { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: var(--cooldown-progress); display: grid; place-items: center; background: #02050bd9; border-top: 1px solid #7688a755; transition: height .08s linear; }
-.cooldown-value { color: #f2f7ff; font: 900 16px/1 ui-monospace, monospace; text-shadow: 0 1px 3px #000; }
-.ability:not(.cooldown) .cooldown-shade { height: 0; border: 0; }
+.ability[data-key="Q"].flash { border-color: #69dcff; box-shadow: inset 0 0 28px #149de05c, 0 0 30px #32bfffcc; animation: arc-card-cast .28s ease-out both; }
+.cooldown-shade { position: absolute; z-index: 2; inset: 0; height: 100%; display: grid; place-items: center; background: linear-gradient(160deg, #a30d21e8, #4b0712ed); border: 1px solid #ff5c6f99; opacity: 1; transition: opacity .12s ease; }
+.cooldown-value { color: #fff4f5; font: 900 18px/1 ui-monospace, monospace; text-shadow: 0 1px 5px #250006; }
+.ability:not(.cooldown) .cooldown-shade { height: 100%; border: 0; opacity: 0; pointer-events: none; }
 .ability.cooldown .ability-icon { filter: grayscale(.7); opacity: .42; }
 .ability.disabled { border-color: #4a5364; filter: saturate(.35); color: #8791a2; }
 .ability.disabled .ability-status { color: #9aa3b3; }
@@ -78,6 +84,7 @@ body { margin: 0; overflow: hidden; }
 .ability-tooltip { position: absolute; z-index: 8; bottom: calc(clamp(17px, 3.45vh, 32px) + clamp(79px, 10.4vh, 95px) + 108px); left: 50%; transform: translate(-50%, 9px); width: min(550px, calc(100vw - 40px)); padding: 11px 16px; border: 1px solid #88aee277; background: #0d1524e8; color: #d7e8ff; font-size: 15px; font-weight: 700; line-height: 1.4; text-align: center; opacity: 0; transition: opacity .14s, transform .14s; }
 .ability-tooltip.visible { opacity: 1; transform: translate(-50%, 0); }
 @keyframes ability-active { 50% { box-shadow: inset 0 0 30px #55cbff3d, 0 0 30px #55cbff70; } }
+@keyframes arc-card-cast { 45% { transform: translateY(-7px) scale(1.045); filter: brightness(1.35); } }
 @media (max-width: 520px), (max-height: 620px) {
   .ability-bar { --ability-height: 74px; grid-template-columns: repeat(6, minmax(0, 94px)); }
   .ability { padding: 6px 7px; }
@@ -101,7 +108,8 @@ body { margin: 0; overflow: hidden; }
 }
 .debug { position: absolute; top: 29px; left: 29px; min-width: 288px; padding: 14px; border: 1px solid #8090a555; background: #0d1320e6; font: 15px/1.55 ui-monospace, monospace; white-space: pre-line; }
 .debug.hidden { display: none; }
-.message { position: absolute; top: 205px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100vw - 36px)); color: #dceaff; text-shadow: 0 2px 4px #000; font-size: 18px; text-align: center; opacity: 0; transition: opacity .2s; }.message.visible { opacity: 1; }
+.message { position: absolute; top: 205px; left: 50%; transform: translateX(-50%); max-width: min(720px, calc(100vw - 36px)); padding: 8px 13px; border: 1px solid transparent; background: transparent; color: #dceaff; text-shadow: 0 2px 4px #000; font-size: 18px; text-align: center; opacity: 0; transition: opacity .2s, color .15s, border-color .15s, background .15s; }.message.visible { opacity: 1; }
+.message.recharging { border-color: #ff5267aa; background: #350911df; color: #ff8796; box-shadow: 0 0 22px #ff284b44; text-shadow: 0 1px 4px #190006; }
 .health { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); width: min(334px, calc(100vw - 161px)); padding: 9px 12px 10px; border: 1px solid #d16f7e99; background: #15101ae8; box-shadow: 0 6px 23px #0008, inset 0 0 16px #ff52611c; color: #ffd1d7; }
 .health-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; font: 800 12px/1 ui-monospace, monospace; letter-spacing: .14em; }
 .health-header strong { color: #fff1f3; font-size: 15px; letter-spacing: .04em; }

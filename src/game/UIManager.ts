@@ -30,6 +30,8 @@ export class UIManager {
   private readonly loadingPercent: HTMLElement;
   private readonly loadingFill: HTMLElement;
   private readonly objective: HTMLElement;
+  private readonly objectiveContent: HTMLElement;
+  private readonly objectiveToggle: HTMLButtonElement;
   private readonly stabilized: HTMLElement;
   private readonly completion: HTMLElement;
   private readonly abilityTooltip: HTMLElement;
@@ -47,6 +49,7 @@ export class UIManager {
   private readonly abilityRenderSignatures = new Map<string, string>();
   private readonly abilityTooltipCleanups: Array<() => void> = [];
   private difficultyCleanup: (() => void) | null = null;
+  private objectiveCollapsed = false;
 
   constructor(private readonly root: HTMLElement) {
     this.root.innerHTML = `
@@ -62,7 +65,7 @@ export class UIManager {
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
       <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
-      <div class="objective"></div>
+      <div class="objective"><div class="objective-content"></div><button class="objective-toggle" type="button" aria-label="Collapse objective panel" aria-expanded="true"><span aria-hidden="true">&#9664;</span></button></div>
       <div class="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
       <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
       <div class="debug hidden"></div>
@@ -72,13 +75,16 @@ export class UIManager {
       <div class="ability-bar" aria-label="Abilities">
         ${abilityMarkup("1", "Scan", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
         ${abilityMarkup("2", "Cleanse Charge", "✧", "Empower crystal cleansing for a short duration.", false, true)}
-        ${abilityMarkup("Q", "Arc Slash", "✦", "Launch an empowered travelling slash. Each kill restores 1 health.")}
+        ${abilityMarkup("Q", "Arc Slash", "✦", "Launch a wide glowing-blue travelling slash. Each kill restores 2 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
         ${abilityMarkup("E", "Time Shift", "↶", "Press E to rewind up to five seconds. Press E again to jump directly to the full rewind and recover lost health.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
       </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
     this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
+    this.objectiveContent = this.require(".objective-content");
+    this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
+    this.objectiveToggle.addEventListener("click", this.onObjectiveToggle);
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
@@ -141,7 +147,7 @@ export class UIManager {
   showLoadError(text: string) { this.loading.textContent = text; this.loading.classList.add("error"); this.loading.classList.remove("hidden"); }
   setObjective(text: string) {
     this.objective.classList.remove("tree-objective", "exit-objective");
-    this.objective.textContent = text;
+    this.objectiveContent.textContent = text;
   }
   setTreeObjective(cleansed: number, total: number) {
     const complete = Math.max(0, Math.min(total, cleansed));
@@ -150,12 +156,12 @@ export class UIManager {
     )).join("");
     this.objective.classList.remove("exit-objective");
     this.objective.classList.add("tree-objective");
-    this.objective.innerHTML = `<span class="objective-title">OBJECTIVE: CLEANSE THE FIVE ANCIENT TREES</span><span class="objective-trees" aria-label="${complete} of ${total} Ancient Trees cleansed">${boxes}</span>`;
+    this.objectiveContent.innerHTML = `<span class="objective-title">OBJECTIVE: CLEANSE THE FIVE ANCIENT TREES</span><span class="objective-trees" aria-label="${complete} of ${total} Ancient Trees cleansed">${boxes}</span>`;
   }
   setExitObjective() {
     this.objective.classList.remove("tree-objective");
     this.objective.classList.add("exit-objective");
-    this.objective.textContent = "OBJECTIVE: FIND THE EXIT";
+    this.objectiveContent.textContent = "OBJECTIVE: FIND THE EXIT";
   }
   setRealm(realm: RealmName) { this.realmLabel.textContent = `${realm} REALM`; this.realmLabel.style.borderColor = realm === "MAIN" ? "#91ad82aa" : "#e98cffaa"; }
   setPrompt(show: boolean, splitCooldownRemainingMs = 0) {
@@ -198,11 +204,13 @@ export class UIManager {
     if (now < this.messagePriorityEndsAt && priority < this.messagePriority) return false;
     window.clearTimeout(this.messageTimer);
     this.message.textContent = text;
+    this.message.classList.toggle("recharging", /recharging/i.test(text));
     this.message.classList.add("visible");
     this.messagePriority = priority;
     this.messagePriorityEndsAt = now + durationMs;
     this.messageTimer = window.setTimeout(() => {
       this.message.classList.remove("visible");
+      this.message.classList.remove("recharging");
       this.messageTimer = 0;
       this.messagePriority = 0;
       this.messagePriorityEndsAt = 0;
@@ -354,6 +362,7 @@ export class UIManager {
     this.completion.classList.remove("hidden");
   }
   dispose() {
+    this.objectiveToggle.removeEventListener("click", this.onObjectiveToggle);
     this.difficultyCleanup?.();
     for (const cleanup of this.abilityTooltipCleanups.splice(0)) cleanup();
     this.clearOwnedTimers();
@@ -382,6 +391,7 @@ export class UIManager {
   }
   private hideTransientEffects() {
     this.message.classList.remove("visible");
+    this.message.classList.remove("recharging");
     this.stabilized.classList.add("hidden");
     this.shift.classList.remove("active");
     this.blinkFx.classList.remove("active");
@@ -400,6 +410,15 @@ export class UIManager {
   private hideAbilityTooltip() {
     this.abilityTooltip.classList.remove("visible");
   }
+  private readonly onObjectiveToggle = () => {
+    this.objectiveCollapsed = !this.objectiveCollapsed;
+    this.objective.classList.toggle("collapsed", this.objectiveCollapsed);
+    this.objectiveToggle.setAttribute("aria-expanded", String(!this.objectiveCollapsed));
+    this.objectiveToggle.setAttribute("aria-label", this.objectiveCollapsed ? "Expand objective panel" : "Collapse objective panel");
+    this.objectiveToggle.innerHTML = this.objectiveCollapsed
+      ? '<span aria-hidden="true">&#9654;</span>'
+      : '<span aria-hidden="true">&#9664;</span>';
+  };
   private require(selector: string) { const element = this.root.querySelector<HTMLElement>(selector); if (!element) throw new Error(`Missing UI element ${selector}`); return element; }
 }
 

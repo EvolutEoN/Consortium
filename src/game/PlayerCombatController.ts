@@ -15,9 +15,11 @@ import {
   ARC_SLASH_HEAL_PER_KILL,
   ARC_SLASH_RANGE,
   ARC_SLASH_RECOVERY_MS,
+  ARC_SLASH_ARC_DEGREES,
   ARC_SLASH_TRAVEL_DISTANCE,
   ARC_SLASH_TRAVEL_DURATION_MS,
   ARC_SLASH_TRAVEL_SPEED,
+  ARC_SLASH_VISUAL_MS,
   BASIC_ATTACK_ARC_DEGREES,
   BASIC_ATTACK_DAMAGE,
   BASIC_ATTACK_RANGE,
@@ -32,6 +34,7 @@ import {
   EASY_BASIC_ASSIST_MAX_STEP,
   EASY_BASIC_ASSIST_RANGE,
   EASY_PASSIVE_REGEN_PER_SECOND,
+  HARD_PASSIVE_REGEN_PER_SECOND,
 } from "./CombatConfig";
 import type { DifficultySettings } from "./DifficultyConfig";
 import type { EnemyDamageSource } from "./EnemyController";
@@ -107,7 +110,7 @@ type TravellingArcSlash = {
   hitEnemyIds: Set<string>;
 };
 
-const ARC_SLASH_TRAVEL_HALF_WIDTH = ARC_SLASH_RANGE * .48;
+const ARC_SLASH_TRAVEL_HALF_WIDTH = ARC_SLASH_RANGE * .6;
 const ARC_SLASH_START_OFFSET = .9;
 const ARC_SLASH_SURFACE_HEIGHT = .28;
 
@@ -257,6 +260,8 @@ export class PlayerCombatController {
     this.attackState = "ARC_SLASH";
     this.totalArcSlashes += 1;
     this.player.playAttackAnimation("arc", now);
+    this.spawnSlashEffect(ARC_SLASH_RANGE, ARC_SLASH_ARC_DEGREES, ARC_SLASH_VISUAL_MS, true, now);
+    this.ui.flashAbility("Q");
     const travelDirection = new Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw)).normalize();
     this.spawnTravellingArcSlash(travelDirection, now);
     this.updateHud(now);
@@ -333,8 +338,8 @@ export class PlayerCombatController {
     const basic = Math.max(0, this.basicRecoveryEndsAt - now) / 1000;
     const arc = Math.max(0, this.arcSlashCooldownEndsAt - now) / 1000;
     const regen = this.difficulty.id === "EASY"
-      ? now < this.killRegenEndsAt ? `${EASY_KILL_REGEN_PER_SECOND.toFixed(1)}/s ${((this.killRegenEndsAt - now) / 1000).toFixed(1)}s` : `${EASY_PASSIVE_REGEN_PER_SECOND.toFixed(1)}/s`
-      : "off";
+      ? now < this.killRegenEndsAt ? `${EASY_KILL_REGEN_PER_SECOND.toFixed(2)}/s ${((this.killRegenEndsAt - now) / 1000).toFixed(1)}s` : `${EASY_PASSIVE_REGEN_PER_SECOND.toFixed(2)}/s`
+      : `${HARD_PASSIVE_REGEN_PER_SECOND.toFixed(2)}/s`;
     return `Combat: ${this.combatState} | health ${this.currentHealth}/${this.maximumHealth} | regen ${regen} | invulnerable ${this.invulnerable} | basic ${basic.toFixed(1)}s (${this.totalBasicAttacks}) | Q ${arc.toFixed(1)}s (${this.totalArcSlashes}) | hits ${this.totalHits} | deaths ${this.playerDeaths}`;
   }
 
@@ -357,7 +362,12 @@ export class PlayerCombatController {
     }
     const previous = this.lastRegenUpdatedAt;
     this.lastRegenUpdatedAt = now;
-    if (this.difficulty.id !== "EASY" || !this.ready || this.dead || this.levelComplete || now <= previous) return;
+    if (!this.ready || this.dead || this.levelComplete || now <= previous) return;
+
+    if (this.difficulty.id === "HARD") {
+      this.restoreHealth((now - previous) / 1000 * HARD_PASSIVE_REGEN_PER_SECOND);
+      return;
+    }
 
     const boostedMilliseconds = Math.max(0, Math.min(now, this.killRegenEndsAt) - previous);
     const passiveMilliseconds = Math.max(0, now - previous - boostedMilliseconds);
@@ -507,14 +517,14 @@ export class PlayerCombatController {
     mesh.metadata = { combatVfx: true, cameraOccluder: false };
 
     const material = new StandardMaterial(`${mesh.name}-material`, this.scene);
-    material.diffuseColor = empowered ? new Color3(.55, .22, 1) : new Color3(.72, .9, 1);
-    material.emissiveColor = empowered ? new Color3(.72, .38, 1) : new Color3(.45, .82, 1);
+    material.diffuseColor = empowered ? new Color3(.08, .48, 1) : new Color3(.72, .9, 1);
+    material.emissiveColor = empowered ? new Color3(.1, .88, 1) : new Color3(.45, .82, 1);
     material.specularColor = Color3.Black();
     material.disableLighting = true;
     material.disableDepthWrite = true;
     material.backFaceCulling = false;
     material.alphaMode = Constants.ALPHA_ADD;
-    material.alpha = .82;
+    material.alpha = empowered ? .94 : .82;
     mesh.material = material;
     const startScale = empowered ? .28 : .82;
     mesh.scaling.setAll(startScale);
@@ -559,14 +569,14 @@ export class PlayerCombatController {
     mesh.metadata = { combatVfx: true, travellingArcSlash: true, cameraOccluder: false };
 
     const material = new StandardMaterial("travelling-arc-slash-material", this.scene);
-    material.diffuseColor = new Color3(.55, .22, 1);
-    material.emissiveColor = new Color3(.72, .38, 1);
+    material.diffuseColor = new Color3(.08, .48, 1);
+    material.emissiveColor = new Color3(.1, .88, 1);
     material.specularColor = Color3.Black();
     material.disableLighting = true;
     material.disableDepthWrite = true;
     material.backFaceCulling = false;
     material.alphaMode = Constants.ALPHA_ADD;
-    material.alpha = .86;
+    material.alpha = .94;
     mesh.material = material;
     this.travellingArcSlashes.push({
       mesh,
