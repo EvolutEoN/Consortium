@@ -39,7 +39,10 @@ export class InputManager {
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointercancel", this.onPointerCancel);
     canvas.addEventListener("lostpointercapture", this.onLostPointerCapture);
-    canvas.addEventListener("contextmenu", this.onContextMenu);
+    // The HUD is DOM-based and sits above the Babylon canvas. Listen on the
+    // window so right-clicking either gameplay or any HUD element cannot open
+    // the browser context menu over the game.
+    window.addEventListener("contextmenu", this.onContextMenu);
     canvas.addEventListener("pointerleave", this.onPointerLeave);
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
@@ -84,7 +87,7 @@ export class InputManager {
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerCancel);
     this.canvas.removeEventListener("lostpointercapture", this.onLostPointerCapture);
-    this.canvas.removeEventListener("contextmenu", this.onContextMenu);
+    window.removeEventListener("contextmenu", this.onContextMenu);
     this.canvas.removeEventListener("pointerleave", this.onPointerLeave);
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
