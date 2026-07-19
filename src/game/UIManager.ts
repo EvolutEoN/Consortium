@@ -15,6 +15,7 @@ export class UIManager {
   private readonly debug: HTMLElement;
   private readonly message: HTMLElement;
   private readonly health: HTMLElement;
+  private readonly healthFill: HTMLElement;
   private readonly shift: HTMLElement;
   private readonly blinkFx: HTMLElement;
   private readonly timeShiftFx: HTMLElement;
@@ -29,6 +30,7 @@ export class UIManager {
   private readonly objective: HTMLElement;
   private readonly stabilized: HTMLElement;
   private readonly completion: HTMLElement;
+  private readonly abilityTooltip: HTMLElement;
   readonly minimapCanvas: HTMLCanvasElement;
   private messageTimer = 0;
   private messagePriority = 0;
@@ -40,6 +42,7 @@ export class UIManager {
   private readonly abilityFlashTimers = new Map<string, number>();
   private readonly abilitySlots = new Map<string, HTMLElement>();
   private readonly abilityRenderSignatures = new Map<string, string>();
+  private readonly abilityTooltipCleanups: Array<() => void> = [];
   private difficultyCleanup: (() => void) | null = null;
 
   constructor(private readonly root: HTMLElement) {
@@ -56,12 +59,12 @@ export class UIManager {
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
       <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
-      <div class="objective">OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — 0 / 5</div>
-      <div class="health">HEALTH <span>100</span></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
+      <div class="objective"></div>
+      <div class="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
       <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
       <div class="debug hidden"></div>
       <canvas class="minimap hidden" width="200" height="260" role="img" aria-label="Level minimap, Main Realm, north up"></canvas>
-      <div class="stabilized hidden"><h1>FOREST STABILIZED</h1><p>THE EXIT PLATE IS NOW ACTIVE</p></div>
+      <div class="stabilized hidden"><h1>EXIT PORTAL UNLOCKED</h1><p>FIND THE EXIT</p></div>
       <div class="completion hidden"><h1>LEVEL COMPLETE</h1><p>THE EXIT HAS BEEN REACHED</p></div>
       <div class="ability-bar" aria-label="Abilities">
         ${abilityMarkup("1", "Scan", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
@@ -69,14 +72,24 @@ export class UIManager {
         ${abilityMarkup("Q", "Arc Slash", "✦", "Launch an empowered travelling slash. Each kill restores 1 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
         ${abilityMarkup("E", "Time Shift", "↶", "Hold to rewind your position by up to five seconds.")}
-        ${abilityMarkup("R", "Chain Execution", "◆", "Select a nearby highlighted enemy, then chain up to 10 executions. Each kill restores 4 health.")}
-      </div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health span"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion");
+        ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
+      </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
-      if (key) this.abilitySlots.set(key, slot);
+      if (!key) continue;
+      this.abilitySlots.set(key, slot);
+      const showTooltip = () => this.showAbilityTooltip(slot.dataset.description ?? "");
+      const hideTooltip = () => this.hideAbilityTooltip();
+      slot.addEventListener("pointerenter", showTooltip);
+      slot.addEventListener("pointerleave", hideTooltip);
+      this.abilityTooltipCleanups.push(() => {
+        slot.removeEventListener("pointerenter", showTooltip);
+        slot.removeEventListener("pointerleave", hideTooltip);
+      });
     }
+    this.setTreeObjective(0, 5);
     this.setAbilityHud("1", "ready", 0, 0);
     this.setAbilityHud("2", "ready", 0, 0);
     this.setAbilityHud("Q", "ready", 0, 0);
@@ -122,7 +135,24 @@ export class UIManager {
     document.querySelectorAll<HTMLElement>(".loading").forEach((element) => element.classList.add("hidden"));
   }
   showLoadError(text: string) { this.loading.textContent = text; this.loading.classList.add("error"); this.loading.classList.remove("hidden"); }
-  setObjective(text: string) { this.objective.textContent = text; }
+  setObjective(text: string) {
+    this.objective.classList.remove("tree-objective", "exit-objective");
+    this.objective.textContent = text;
+  }
+  setTreeObjective(cleansed: number, total: number) {
+    const complete = Math.max(0, Math.min(total, cleansed));
+    const boxes = Array.from({ length: total }, (_, index) => (
+      `<span class="objective-tree ${index < complete ? "cleansed" : "uncleansed"}" aria-label="Ancient Tree ${index + 1}: ${index < complete ? "cleansed" : "uncleansed"}"></span>`
+    )).join("");
+    this.objective.classList.remove("exit-objective");
+    this.objective.classList.add("tree-objective");
+    this.objective.innerHTML = `<span class="objective-title">OBJECTIVE: CLEANSE THE FIVE ANCIENT TREES</span><span class="objective-trees" aria-label="${complete} of ${total} Ancient Trees cleansed">${boxes}</span>`;
+  }
+  setExitObjective() {
+    this.objective.classList.remove("tree-objective");
+    this.objective.classList.add("exit-objective");
+    this.objective.textContent = "OBJECTIVE: FIND THE EXIT";
+  }
   setRealm(realm: RealmName) { this.realmLabel.textContent = `${realm} REALM`; this.realmLabel.style.borderColor = realm === "MAIN" ? "#91ad82aa" : "#e98cffaa"; }
   setPrompt(show: boolean, splitCooldownRemainingMs = 0) {
     const recharging = splitCooldownRemainingMs > 0;
@@ -132,7 +162,12 @@ export class UIManager {
       ? `REALM SHIFT RECHARGING — <strong>${seconds(splitCooldownRemainingMs)}</strong>`
       : "SHIFT READY";
   }
-  setHealth(value: number) { this.health.textContent = `${Math.ceil(value)}`; }
+  setHealth(value: number, maximum = 100) {
+    const safeMaximum = Math.max(1, maximum);
+    const safeValue = Math.max(0, Math.min(safeMaximum, value));
+    this.health.textContent = `${Math.ceil(safeValue)}`;
+    this.healthFill.style.width = `${safeValue / safeMaximum * 100}%`;
+  }
   toggleDebug() { this.debug.classList.toggle("hidden"); }
   setDebug(text: string) { this.debug.textContent = text; }
   showMessage(text: string, durationMs = 1000, priority = 0) {
@@ -195,6 +230,8 @@ export class UIManager {
     const status = slot.querySelector<HTMLElement>(".ability-status");
     const cooldown = slot.querySelector<HTMLElement>(".cooldown-value");
     const duration = slot.querySelector<HTMLElement>(".ability-duration");
+    const lock = slot.querySelector<HTMLElement>(".ability-lock");
+    lock?.classList.toggle("hidden", mode !== "disabled");
     if (status) status.textContent = display.statusText ?? (mode === "disabled"
       ? "LOCKED"
       : mode === "active"
@@ -284,7 +321,7 @@ export class UIManager {
     this.stabilizedTimer = window.setTimeout(() => {
       this.stabilized.classList.add("hidden");
       this.stabilizedTimer = 0;
-    }, 2800);
+    }, 2_000);
   }
   showLevelComplete() {
     this.clearOwnedTimers();
@@ -295,6 +332,7 @@ export class UIManager {
   }
   dispose() {
     this.difficultyCleanup?.();
+    for (const cleanup of this.abilityTooltipCleanups.splice(0)) cleanup();
     this.clearOwnedTimers();
     this.hideTransientEffects();
     this.setPrompt(false);
@@ -327,17 +365,25 @@ export class UIManager {
     this.collapse.classList.add("hidden");
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability.flash")) slot.classList.remove("flash");
   }
+  private showAbilityTooltip(text: string) {
+    if (!text) return;
+    this.abilityTooltip.textContent = text;
+    this.abilityTooltip.classList.add("visible");
+  }
+  private hideAbilityTooltip() {
+    this.abilityTooltip.classList.remove("visible");
+  }
   private require(selector: string) { const element = this.root.querySelector<HTMLElement>(selector); if (!element) throw new Error(`Missing UI element ${selector}`); return element; }
 }
 
 function abilityMarkup(key: string, label: string, icon: string, tooltip: string, disabled = false, circular = false) {
-  return `<div class="ability${circular ? " tree-ability" : ""}${disabled ? " disabled" : ""}" data-key="${key}" title="${tooltip}" aria-label="${key} — ${label}. ${tooltip}">
+  return `<div class="ability${circular ? " tree-ability" : ""}${disabled ? " disabled" : ""}" data-key="${key}" data-description="${tooltip}" title="${tooltip}" aria-label="${key} — ${label}. ${tooltip}">
     <div class="ability-top"><span class="key">${key}</span><span class="ability-status">${disabled ? "LOCKED" : "READY"}</span></div>
     <span class="ability-icon" aria-hidden="true">${icon}</span>
     <span class="label">${label}</span>
     <span class="ability-duration"></span>
     <span class="cooldown-shade"><strong class="cooldown-value"></strong></span>
-    ${disabled ? '<span class="ability-lock" aria-hidden="true">LOCK</span>' : ""}
+    ${disabled ? '<span class="ability-lock" aria-hidden="true">🔒</span>' : ""}
   </div>`;
 }
 

@@ -205,7 +205,7 @@ export class Game {
     );
     progress.complete("gameplay", "Player controls and combat abilities ready.");
     if ((import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV) this.installValidationShortcuts();
-    this.ui.setObjective("OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — 0 / 5");
+    this.ui.setTreeObjective(0, 5);
     console.info("Level 1 authored GLB ready", {
       asset: LEVEL1_ASSET_URL,
       revision: LEVEL1_ASSET_REVISION,
@@ -381,7 +381,7 @@ export class Game {
       this.minimap.update(now, this.realms.realm, this.player.position, this.player.mesh.rotation.y);
       this.cameraOcclusion.update(delta, this.player.position, this.realms.realm);
       this.treeAbilities.update(now);
-      this.processEnemyEvents();
+      this.processEnemyEvents(now);
 
       const deathEvent = this.combat.takeDeathEvent();
       if (deathEvent) this.beginPlayerDeath(deathEvent, now);
@@ -389,7 +389,7 @@ export class Game {
 
       if (this.treePuzzle.takeStabilizedEvent()) {
         this.ui.showForestStabilized();
-        this.ui.setObjective("OBJECTIVE: REACH THE ACTIVATED EXIT PLATE");
+        this.ui.setExitObjective();
       }
       if (!this.levelComplete
         && !this.abilities.isTimeShifting
@@ -415,12 +415,13 @@ export class Game {
     this.scene.render();
   }
 
-  private processEnemyEvents() {
+  private processEnemyEvents(now: number) {
     let message: { text: string; duration: number; priority: number } | null = null;
     for (const event of this.enemies.takeEvents()) {
       if (event.type === "enemy-hit" && !event.hit.killed) {
         if (!message || message.priority < 1) message = { text: "ENEMY HIT", duration: 550, priority: 1 };
       } else if (event.type === "enemy-killed") {
+        this.combat.onEnemyKilled(now);
         if (!message || message.priority < 2) message = { text: "ENEMY KILLED", duration: 850, priority: 2 };
       } else if (event.type === "guardian-progress") {
         if (!message || message.priority <= 3) {
@@ -512,7 +513,7 @@ export class Game {
 
     if (!this.treePuzzle.isComplete && this.lastObjectiveCount !== this.treePuzzle.totalCleansed) {
       this.lastObjectiveCount = this.treePuzzle.totalCleansed;
-      this.ui.setObjective(`OBJECTIVE: DEFEAT TORN GUARDIANS, SCAN, AND CLEANSE THE FIVE ANCIENT TREES — ${this.lastObjectiveCount} / 5`);
+      this.ui.setTreeObjective(this.lastObjectiveCount, 5);
     }
 
     const stats = this.realms.statistics;

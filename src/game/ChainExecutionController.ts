@@ -17,7 +17,7 @@ import type { PlayerController } from "./PlayerController";
 import type { RealmManager } from "./RealmManager";
 import type { UIManager } from "./UIManager";
 
-type ChainState = "IDLE" | "TARGETING" | "CHARGING" | "CHAINING";
+type ChainState = "IDLE" | "CHARGING" | "CHAINING";
 
 type TrailSegment = { mesh: Mesh; material: StandardMaterial; endsAt: number };
 
@@ -30,12 +30,10 @@ export class ChainExecutionController {
   private token = "";
   private target: EnemyController | null = null;
   private targetLanding: Vector3 | null = null;
-  private readonly candidateIds = new Set<string>();
   private killed = 0;
   private nextActionAt = 0;
   private blinkChainImpactAt = 0;
   private lastUpdatedAt = performance.now();
-  private lastCandidateUpdateAt = 0;
   private readonly trails: TrailSegment[] = [];
   private uses = 0;
   private disposed = false;
@@ -66,11 +64,6 @@ export class ChainExecutionController {
 
   handleKeyDown(event: KeyboardEvent, now = performance.now()) {
     const key = event.key.toUpperCase();
-    if (key === "ESCAPE" && this.state === "TARGETING") {
-      event.preventDefault();
-      this.cancel(now);
-      return true;
-    }
     if (key !== "R") return this.isInputLocked;
     event.preventDefault();
     if (event.repeat || this.state !== "IDLE") return true;
@@ -82,39 +75,21 @@ export class ChainExecutionController {
       this.ui.showMessage(`CHAIN EXECUTION RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 900, 2);
       return true;
     }
-    this.state = "TARGETING";
+    if (!this.beginRandomExecution(now, false)) {
+      this.ui.showMessage("NO ENEMIES IN RANGE.", 1_050, 2);
+      return true;
+    }
     this.killed = 0;
     this.player.setAbilityLocked(true);
     this.player.setExecutionVisual(true);
-    this.refreshCandidates(now, true);
-    if (!this.candidateIds.size) {
-      this.ui.showMessage("CHAIN EXECUTION — NO REACHABLE TARGET", 1_050, 2);
-      this.cancel(now);
-      return true;
-    }
-    this.canvas.style.cursor = "crosshair";
-    this.ui.showMessage("CHAIN EXECUTION — SELECT A HIGHLIGHTED TARGET", 1_050, 3);
+    this.combat.setAbilityInvulnerable(true);
+    this.ui.showMessage("CHAIN EXECUTION — ENGAGED", 850, 3);
     this.updateHud(now);
     return true;
   }
 
-  handlePointerDown(event: PointerEvent, now = performance.now()) {
-    if (this.state !== "TARGETING") return this.isInputLocked;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.button === 2) {
-      this.cancel(now);
-      return true;
-    }
-    if (event.button !== 0) return true;
-    this.refreshCandidates(now, true);
-    const target = this.enemies.pickChainTarget(event.clientX, event.clientY, this.canvas, this.candidateIds);
-    if (!target || !this.candidateIds.has(target.id)) {
-      this.ui.showMessage("CHAIN EXECUTION — SELECT A HIGHLIGHTED TARGET", 800, 2);
-      return true;
-    }
-    this.beginExecution(target, now);
-    return true;
+  handlePointerDown(_event: PointerEvent, _now = performance.now()) {
+    return this.isInputLocked;
   }
 
   update(now: number) {
@@ -122,7 +97,6 @@ export class ChainExecutionController {
     const delta = Math.min(.05, Math.max(0, now - this.lastUpdatedAt) / 1000);
     this.lastUpdatedAt = now;
     this.updateTrails(now);
-    if (this.state === "TARGETING") this.refreshCandidates(now);
     if (this.isActive && (this.combat.isDead || this.realms.isTransitioning || this.realms.isCollapsing)) {
       this.cancel(now);
     } else if (this.state === "CHARGING") {
@@ -139,7 +113,7 @@ export class ChainExecutionController {
 
   debugLine(now = performance.now()) {
     const remaining = Math.max(0, this.cooldownEndsAt - now) / 1000;
-    return `Chain Execution: ${this.state} | ${this.killed}/${CHAIN_EXECUTION_MAX_KILLS} | candidates ${this.candidateIds.size} | cooldown ${remaining.toFixed(1)}s | uses ${this.uses}`;
+    return `Chain Execution: ${this.state} | ${this.killed}/${CHAIN_EXECUTION_MAX_KILLS} | cooldown ${remaining.toFixed(1)}s | uses ${this.uses}`;
   }
 
   dispose() {
@@ -153,38 +127,38 @@ export class ChainExecutionController {
     this.trails.length = 0;
   }
 
-  private refreshCandidates(now: number, force = false) {
-    if (!force && now - this.lastCandidateUpdateAt < 120) return;
-    this.lastCandidateUpdateAt = now;
-    this.candidateIds.clear();
-    for (const enemy of this.enemies.getChainCandidates(this.player.position, BLINK_RANGE)) {
-      const route = this.routes.resolve(this.player.position, enemy.position, BLINK_RANGE, enemy.id);
-      if (route.reachedDestination) this.candidateIds.add(enemy.id);
-    }
-    this.enemies.setChainHighlights(this.candidateIds);
-    if (this.state === "TARGETING" && !this.candidateIds.size) this.cancel(now);
-  }
+  private beginRandomExecution(now: number, chained: boolean) {
+    const candidates = this.enemies.getChainCandidates(this.player.position, BLINK_RANGE)
+      .map((enemy) => ({
+        enemy,
+        route: this.routes.resolve(this.player.position, enemy.position, BLINK_RANGE, enemy.id),
+      }))
+      .filter(({ route }) => route.point !== null && route.reachedDestination);
 
-  private beginExecution(target: EnemyController, now: number) {
-    const route = this.routes.resolve(this.player.position, target.position, BLINK_RANGE, target.id);
-    if (!route.point || !route.reachedDestination) {
-      this.refreshCandidates(now, true);
-      this.ui.showMessage("CHAIN EXECUTION — TARGET PATH LOST", 850, 2);
-      return;
+    while (candidates.length) {
+      const index = Math.floor(Math.random() * candidates.length);
+      const { enemy, route } = candidates.splice(index, 1)[0];
+      const token = `chain-${now.toFixed(3)}-${Math.random().toString(36).slice(2)}`;
+      const reserved = this.enemies.reserveChainEnemy(enemy.id, token);
+      if (!reserved || !route.point) continue;
+      this.token = token;
+      this.target = reserved;
+      this.targetLanding = route.point;
+      this.state = "CHARGING";
+      this.enemies.setChainHighlights(new Set());
+      if (!chained) {
+        this.player.faceTowards(reserved.position);
+        return true;
+      }
+      const before = this.player.position.clone();
+      this.player.blinkToSurface(route.point);
+      this.player.faceTowards(reserved.position);
+      this.player.playBlinkVisual(now);
+      this.spawnTrail(before, this.player.position.clone(), now);
+      this.blinkChainImpactAt = now + 65;
+      return true;
     }
-    this.token = `chain-${now.toFixed(3)}-${Math.random().toString(36).slice(2)}`;
-    const reserved = this.enemies.reserveChainEnemy(target.id, this.token);
-    if (!reserved) {
-      this.refreshCandidates(now, true);
-      return;
-    }
-    this.target = reserved;
-    this.targetLanding = route.point;
-    this.state = "CHARGING";
-    this.enemies.setChainHighlights(new Set());
-    this.combat.setAbilityInvulnerable(true);
-    this.player.faceTowards(target.position);
-    this.updateHud(now);
+    return false;
   }
 
   private updateCharge(deltaSeconds: number, now: number) {
@@ -243,25 +217,7 @@ export class ChainExecutionController {
   }
 
   private findAndBeginNextTarget(now: number) {
-    for (const enemy of this.enemies.getChainCandidates(this.player.position, BLINK_RANGE)) {
-      const route = this.routes.resolve(this.player.position, enemy.position, BLINK_RANGE, enemy.id);
-      if (!route.point || !route.reachedDestination) continue;
-      const token = `chain-${now.toFixed(3)}-${Math.random().toString(36).slice(2)}`;
-      const reserved = this.enemies.reserveChainEnemy(enemy.id, token);
-      if (!reserved) continue;
-      this.token = token;
-      this.target = reserved;
-      this.targetLanding = route.point;
-      const before = this.player.position.clone();
-      this.player.blinkToSurface(route.point);
-      this.player.faceTowards(reserved.position);
-      this.player.playBlinkVisual(now);
-      this.spawnTrail(before, this.player.position.clone(), now);
-      this.state = "CHARGING";
-      this.blinkChainImpactAt = now + 65;
-      return;
-    }
-    this.finish(now);
+    if (!this.beginRandomExecution(now, true)) this.finish(now);
   }
 
   private finish(now: number) {
@@ -288,7 +244,6 @@ export class ChainExecutionController {
     this.target = null;
     this.targetLanding = null;
     this.blinkChainImpactAt = 0;
-    this.candidateIds.clear();
     this.state = "IDLE";
     this.player.setAbilityLocked(false);
     this.player.setExecutionVisual(false);
@@ -334,9 +289,7 @@ export class ChainExecutionController {
 
   private updateHud(now: number) {
     const cooldown = Math.max(0, this.cooldownEndsAt - now) / 1000;
-    if (this.state === "TARGETING") {
-      this.ui.setAbilityHud("R", "active", 0, 0, null, { statusText: "TARGETING", durationText: `${this.candidateIds.size} TARGETS` });
-    } else if (this.state === "CHARGING" || this.state === "CHAINING") {
+    if (this.state === "CHARGING" || this.state === "CHAINING") {
       this.ui.setAbilityHud("R", "active", 0, 0, null, { statusText: "CHARGING", durationText: `${this.killed}/${CHAIN_EXECUTION_MAX_KILLS}` });
     } else if (cooldown > 0) {
       this.ui.setAbilityHud("R", "cooldown", cooldown, CHAIN_EXECUTION_COOLDOWN_SECONDS, null, { statusText: "RECHARGING" });

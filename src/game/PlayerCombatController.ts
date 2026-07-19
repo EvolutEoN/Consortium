@@ -24,11 +24,14 @@ import {
   BASIC_ATTACK_RECOVERY_MS,
   BASIC_ATTACK_VISUAL_MS,
   EASY_ARC_SLASH_ASSIST_CONE_DEGREES,
+  EASY_KILL_REGEN_DURATION_MS,
+  EASY_KILL_REGEN_PER_SECOND,
   EASY_BASIC_ASSIST_CLOSE_RADIUS,
   EASY_BASIC_ASSIST_CONE_DEGREES,
   EASY_BASIC_ASSIST_FINAL_DISTANCE,
   EASY_BASIC_ASSIST_MAX_STEP,
   EASY_BASIC_ASSIST_RANGE,
+  EASY_PASSIVE_REGEN_PER_SECOND,
 } from "./CombatConfig";
 import type { DifficultySettings } from "./DifficultyConfig";
 import type { EnemyDamageSource } from "./EnemyController";
@@ -127,6 +130,8 @@ export class PlayerCombatController {
   private totalHits = 0;
   private playerDeaths = 0;
   private invulnerable = false;
+  private killRegenEndsAt = 0;
+  private lastRegenUpdatedAt = 0;
   private disposed = false;
 
   constructor(
@@ -170,6 +175,7 @@ export class PlayerCombatController {
   }
 
   update(now: number) {
+    this.updateHealthRegeneration(now);
     if (this.attackState !== "IDLE" && now >= this.attackStateEndsAt) this.attackState = "IDLE";
     for (let index = this.slashEffects.length - 1; index >= 0; index -= 1) {
       const effect = this.slashEffects[index];
@@ -284,12 +290,20 @@ export class PlayerCombatController {
     return this.currentHealth - before;
   }
 
+  onEnemyKilled(now = performance.now()) {
+    if (this.difficulty.id !== "EASY" || !this.ready || this.dead || this.levelComplete) return;
+    this.updateHealthRegeneration(now);
+    this.killRegenEndsAt = now + EASY_KILL_REGEN_DURATION_MS;
+  }
+
   finishEasyRespawn(now = performance.now()) {
     this.dead = false;
     this.invulnerable = false;
     this.deathEvent = null;
     this.attackState = "IDLE";
     this.attackStateEndsAt = 0;
+    this.killRegenEndsAt = 0;
+    this.lastRegenUpdatedAt = now;
     this.healToFull();
     this.updateHud(now);
   }
@@ -312,7 +326,10 @@ export class PlayerCombatController {
   debugLine(now = performance.now()) {
     const basic = Math.max(0, this.basicRecoveryEndsAt - now) / 1000;
     const arc = Math.max(0, this.arcSlashCooldownEndsAt - now) / 1000;
-    return `Combat: ${this.combatState} | health ${this.currentHealth}/${this.maximumHealth} | invulnerable ${this.invulnerable} | basic ${basic.toFixed(1)}s (${this.totalBasicAttacks}) | Q ${arc.toFixed(1)}s (${this.totalArcSlashes}) | hits ${this.totalHits} | deaths ${this.playerDeaths}`;
+    const regen = this.difficulty.id === "EASY"
+      ? now < this.killRegenEndsAt ? `${EASY_KILL_REGEN_PER_SECOND.toFixed(1)}/s ${((this.killRegenEndsAt - now) / 1000).toFixed(1)}s` : `${EASY_PASSIVE_REGEN_PER_SECOND.toFixed(1)}/s`
+      : "off";
+    return `Combat: ${this.combatState} | health ${this.currentHealth}/${this.maximumHealth} | regen ${regen} | invulnerable ${this.invulnerable} | basic ${basic.toFixed(1)}s (${this.totalBasicAttacks}) | Q ${arc.toFixed(1)}s (${this.totalArcSlashes}) | hits ${this.totalHits} | deaths ${this.playerDeaths}`;
   }
 
   dispose() {
@@ -325,6 +342,22 @@ export class PlayerCombatController {
       effect.material.dispose(false, false);
     }
     this.slashEffects.length = 0;
+  }
+
+  private updateHealthRegeneration(now: number) {
+    if (this.lastRegenUpdatedAt <= 0) {
+      this.lastRegenUpdatedAt = now;
+      return;
+    }
+    const previous = this.lastRegenUpdatedAt;
+    this.lastRegenUpdatedAt = now;
+    if (this.difficulty.id !== "EASY" || !this.ready || this.dead || this.levelComplete || now <= previous) return;
+
+    const boostedMilliseconds = Math.max(0, Math.min(now, this.killRegenEndsAt) - previous);
+    const passiveMilliseconds = Math.max(0, now - previous - boostedMilliseconds);
+    const restored = boostedMilliseconds / 1000 * EASY_KILL_REGEN_PER_SECOND
+      + passiveMilliseconds / 1000 * EASY_PASSIVE_REGEN_PER_SECOND;
+    this.restoreHealth(restored);
   }
 
   private canAttack(now: number) {

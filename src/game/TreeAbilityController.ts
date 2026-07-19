@@ -64,6 +64,7 @@ export class TreeAbilityController {
   }
 
   update(now = performance.now()) {
+    if (this.levelFinished) return;
     if (this.scanTreeId && now >= this.scanRevealEndsAt) this.scanTreeId = null;
     this.advanceCleanseState(now);
     if (!this.player.canAcceptInput || this.realms.realm !== "MAIN" || !this.isCleanseChargeActiveAt(now)) {
@@ -124,6 +125,10 @@ export class TreeAbilityController {
   tryActivateCleanseCharge() {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
+    if (this.realms.realm !== "MAIN") {
+      this.ui.showMessage("CLEANSE CHARGE RESPONDS ONLY IN THE MAIN REALM", 1500);
+      return;
+    }
     this.advanceCleanseState(now);
     if (this.puzzle.isComplete) { this.ui.showMessage("The forest is already stabilized"); return; }
     if (this.cleanseState === "active") { this.cleanseRejectedPressCount += 1; this.ui.showMessage("Cleanse Charge is already active"); return; }
@@ -296,17 +301,21 @@ export class TreeAbilityController {
     const scanCooldownRemaining = Math.max(0, this.scanCooldownEndsAt - now);
     const scanMode = scanRevealRemaining > 0 ? "active" : scanCooldownRemaining > 0 ? "cooldown" : "ready";
     const scanRemaining = scanMode === "active" ? scanRevealRemaining : scanCooldownRemaining;
-    this.ui.setAbilityHud(
-      "1",
-      scanMode,
-      scanRemaining / 1000,
-      (scanMode === "active" ? SCAN_REVEAL_DURATION_MS : SCAN_COOLDOWN_MS) / 1000,
-      null,
-      {
-        statusText: scanMode === "active" ? "REVEALING" : scanMode === "cooldown" ? "RECHARGING" : "READY",
-        durationText: scanMode === "active" ? seconds(scanRevealRemaining) : null,
-      },
-    );
+    if (this.realms.realm !== "TORN") {
+      this.ui.setAbilityHud("1", "disabled", 0, 0, null, { statusText: "LOCKED IN CURRENT REALM" });
+    } else {
+      this.ui.setAbilityHud(
+        "1",
+        scanMode,
+        scanRemaining / 1000,
+        (scanMode === "active" ? SCAN_REVEAL_DURATION_MS : SCAN_COOLDOWN_MS) / 1000,
+        null,
+        {
+          statusText: scanMode === "active" ? "REVEALING" : scanMode === "cooldown" ? "RECHARGING" : "READY",
+          durationText: scanMode === "active" ? seconds(scanRevealRemaining) : null,
+        },
+      );
+    }
 
     const cleanseActiveRemaining = this.cleanseState === "active"
       ? Math.max(0, this.cleanseActiveEndsAt - now)
@@ -316,17 +325,21 @@ export class TreeAbilityController {
       : 0;
     const cleanseMode = cleanseActiveRemaining > 0 ? "active" : cleanseCooldownRemaining > 0 ? "cooldown" : "ready";
     const cleanseRemaining = cleanseMode === "active" ? cleanseActiveRemaining : cleanseCooldownRemaining;
-    this.ui.setAbilityHud(
-      "2",
-      cleanseMode,
-      cleanseRemaining / 1000,
-      (cleanseMode === "active" ? CLEANSE_CHARGE_DURATION_MS : CLEANSE_CHARGE_COOLDOWN_MS) / 1000,
-      null,
-      {
-        statusText: cleanseMode === "active" ? "ACTIVE" : cleanseMode === "cooldown" ? "RECHARGING" : "READY",
-        durationText: cleanseMode === "active" ? seconds(cleanseActiveRemaining) : null,
-      },
-    );
+    if (this.realms.realm !== "MAIN") {
+      this.ui.setAbilityHud("2", "disabled", 0, 0, null, { statusText: "LOCKED IN CURRENT REALM" });
+    } else {
+      this.ui.setAbilityHud(
+        "2",
+        cleanseMode,
+        cleanseRemaining / 1000,
+        (cleanseMode === "active" ? CLEANSE_CHARGE_DURATION_MS : CLEANSE_CHARGE_COOLDOWN_MS) / 1000,
+        null,
+        {
+          statusText: cleanseMode === "active" ? "ACTIVE" : cleanseMode === "cooldown" ? "RECHARGING" : "READY",
+          durationText: cleanseMode === "active" ? seconds(cleanseActiveRemaining) : null,
+        },
+      );
+    }
   }
 
   private isCleanseChargeActiveAt(now: number) {
