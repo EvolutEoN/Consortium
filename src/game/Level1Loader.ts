@@ -17,10 +17,10 @@ import { LevelMaterialManager } from "./LevelMaterialManager";
 import { PLAYER_MAX_STEP_HEIGHT } from "./MovementConfig";
 import { runtimeAssetUrl } from "./runtimeAssetUrl";
 
-export const LEVEL1_MAIN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/level1_main_realm.glb");
-export const LEVEL1_TORN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/level1_torn_realm.glb");
-export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
-export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
+export const LEVEL1_MAIN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/web/main/level1_main_realm.gltf");
+export const LEVEL1_TORN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/web/torn/level1_torn_realm.gltf");
+export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-partitioned-web-r3";
+export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-partitioned-web-r3";
 export const LEVEL1_MAIN_ASSET_URL = `${LEVEL1_MAIN_ASSET_PATH}?revision=${LEVEL1_MAIN_ASSET_REVISION}`;
 export const LEVEL1_TORN_ASSET_URL = `${LEVEL1_TORN_ASSET_PATH}?revision=${LEVEL1_TORN_ASSET_REVISION}`;
 // Backwards-compatible aggregate diagnostics used by the runtime log.
@@ -29,7 +29,7 @@ export const LEVEL1_ASSET_URL = `${LEVEL1_MAIN_ASSET_URL} + ${LEVEL1_TORN_ASSET_
 export const LEVEL1_EXPECTED_PROC_TREE_COUNT = 1565;
 export const LEVEL1_EXPECTED_TORN_TREE_COUNT = 590;
 export const LEVEL1_ROOT_SCALE = 1;
-// Both GLBs now author the final visual tree heights. Keep those transforms
+// Both authored level packages contain the final visual tree heights. Keep those transforms
 // intact instead of applying another runtime vertical multiplier.
 export const MAIN_REALM_SMALL_TREE_HEIGHT_MULTIPLIER = 1;
 
@@ -424,8 +424,8 @@ export class Level1Loader {
         this.reportProgress({
           task,
           message: totalBytes
-            ? `Loading ${realm === "MAIN" ? "Main" : "Torn"} Realm GLB...`
-            : `Loading ${realm === "MAIN" ? "Main" : "Torn"} Realm GLB (waiting for byte total)...`,
+            ? `Loading ${realm === "MAIN" ? "Main" : "Torn"} Realm...`
+            : `Loading ${realm === "MAIN" ? "Main" : "Torn"} Realm (waiting for byte total)...`,
           progress: totalBytes ? Math.min(.985, event.loaded / totalBytes) : undefined,
           pending: !totalBytes,
           loadedBytes: event.loaded,

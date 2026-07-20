@@ -64,6 +64,10 @@ npm run build
 
 Use `main` for stable milestones. Create focused feature or fix branches for substantive work, make clear conventional commits, validate with `npx tsc --noEmit` and `npm run build`, and never commit dependencies, generated output, secrets, or local captures. Runtime `.glb` files are tracked through Git LFS.
 
+## Production deployment
+
+After every completed Consortium change, deploy the linked `consortium-game` Vercel project with `npx vercel --prod --yes`, then verify [https://www.evoluteon.com/consortium/](https://www.evoluteon.com/consortium/) returns the new production build. The authored level GLBs remain the local source assets; production loads losslessly partitioned glTF packages from `public/assets/levels/level1/web/` so every deployed file stays below Vercel's 100 MB limit.
+
 ## Development status and limitations
 
 Version 0.1.2 is the Ultimate Performance Hotfix for this in-development prototype. Gameplay and content remain in active iteration; all required browser runtime assets are under `public/assets/`.

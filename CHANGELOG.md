@@ -13,6 +13,7 @@ All notable changes to Consortium are documented in this file.
 ### Fixed
 
 - Severe frame stalls during Chain Execution target acquisition.
+- Production deployment failure caused by monolithic level files exceeding Vercel's 100 MB per-file limit.
 
 ### Removed
 

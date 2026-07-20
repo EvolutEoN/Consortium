@@ -8,3 +8,8 @@ tmp-*.png
 .codex-*
 .vercel
 .env*
+
+# Vercel has a 100 MB per-file limit. Production uses the losslessly
+# partitioned glTF packages under public/assets/levels/level1/web/.
+public/assets/levels/level1/level1_main_realm.glb
+public/assets/levels/level1/level1_torn_realm.glb
