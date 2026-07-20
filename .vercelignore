@@ -1,0 +1,10 @@
+# Local-only files that are neither required nor appropriate for the Vercel build.
+node_modules
+dist
+Game Assets
+Consortium 3Ds Max
+docs
+tmp-*.png
+.codex-*
+.vercel
+.env*
