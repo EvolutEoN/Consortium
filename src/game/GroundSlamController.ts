@@ -65,7 +65,7 @@ export class GroundSlamController {
       || this.realms.isTransitioning || this.realms.isCollapsing) return true;
     const remaining = Math.max(0, this.cooldownEndsAt - now);
     if (remaining > 0) {
-      this.ui.showMessage(`GROUND SLAM RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 900);
+      this.ui.showMessage(`REPULSOR EMISSION RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 900);
       return true;
     }
     this.begin(now);
@@ -123,7 +123,7 @@ export class GroundSlamController {
 
   debugLine(now = performance.now()) {
     const remaining = Math.max(0, this.cooldownEndsAt - now) / 1000;
-    return `Ground Slam: ${this.state} | pulses ${this.emittedPulses}/${GROUND_SLAM_PULSE_COUNT} | cooldown ${remaining.toFixed(1)}s | casts ${this.casts} interrupted ${this.interrupted}`;
+    return `Repulsor Emission: ${this.state} | pulses ${this.emittedPulses}/${GROUND_SLAM_PULSE_COUNT} | cooldown ${remaining.toFixed(1)}s | casts ${this.casts} interrupted ${this.interrupted}`;
   }
 
   dispose() {
@@ -179,7 +179,7 @@ export class GroundSlamController {
     this.ui.setGroundSlamChannel(false);
     if (showMessage) {
       this.interrupted += 1;
-      this.ui.showMessage("GROUND SLAM INTERRUPTED", 1_000, 3);
+      this.ui.showMessage("REPULSOR EMISSION INTERRUPTED", 1_000, 3);
     }
     this.updateHud(now);
   }

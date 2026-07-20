@@ -226,7 +226,6 @@ export class Game {
       this.combat,
     );
     this.exitGate = new ExitGateController(
-      this.scene,
       this.player,
       this.realms,
       this.ui,
@@ -370,8 +369,8 @@ export class Game {
     } else if (event.key === "F11") {
       const changed = this.groundSlam.triggerForValidation();
       this.ui.showMessage(changed
-        ? "DEV VALIDATION — GROUND SLAM CHANNEL STARTED"
-        : "DEV VALIDATION — GROUND SLAM UNAVAILABLE", 900);
+        ? "DEV VALIDATION — REPULSOR EMISSION CHANNEL STARTED"
+        : "DEV VALIDATION — REPULSOR EMISSION UNAVAILABLE", 900);
     }
   };
 

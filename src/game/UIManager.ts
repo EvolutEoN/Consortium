@@ -102,9 +102,9 @@ export class UIManager {
         ${abilityMarkup("2", "Destructive Force", "✧", "Empower crystal cleansing for a short duration.", false, true)}
         ${abilityMarkup("Q", "Arc Slash", "✦", "Launch a wide glowing-blue travelling slash. Each kill restores 2 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
-        ${abilityMarkup("E", "Ground Slam", "◉", "Channel for three seconds to emit six pulses. Moving interrupts; the final pulse damages. 30-second cooldown.")}
+        ${abilityMarkup("E", "Repulsor Emission", "◉", "Channel for three seconds to emit six pulses. Moving interrupts; the final pulse damages. 35-second cooldown.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
-      </div><div class="channel-bar hidden" role="status" aria-live="polite"><div class="channel-label"><span>CHANNELING — GROUND SLAM</span><strong>3.0s</strong></div><div class="channel-track"><div class="channel-fill"></div></div></div><div class="ability-tooltip" role="status" aria-live="polite"></div>
+      </div><div class="channel-bar hidden" role="status" aria-live="polite"><div class="channel-label"><span>CHANNELING — REPULSOR EMISSION</span><strong>3.0s</strong></div><div class="channel-track"><div class="channel-fill"></div></div></div><div class="ability-tooltip" role="status" aria-live="polite"></div>
       <div class="tutorial-layer hidden" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" aria-describedby="tutorial-body">
         <div class="tutorial-shade tutorial-shade-top"></div>
         <div class="tutorial-shade tutorial-shade-left"></div>

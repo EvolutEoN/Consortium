@@ -8,6 +8,23 @@ export type AbilityRouteResult = {
   clampedToRange: boolean;
 };
 
+export type ChainExecutionLandingResult = {
+  point: Vector3 | null;
+  probes: number;
+};
+
+const CHAIN_EXECUTION_SAMPLE_RADII = [1.1, 1.45] as const;
+const CHAIN_EXECUTION_SAMPLE_DIRECTIONS = [
+  [1, 0],
+  [Math.SQRT1_2, Math.SQRT1_2],
+  [0, 1],
+  [-Math.SQRT1_2, Math.SQRT1_2],
+  [-1, 0],
+  [-Math.SQRT1_2, -Math.SQRT1_2],
+  [0, -1],
+  [Math.SQRT1_2, -Math.SQRT1_2],
+] as const;
+
 /** Resolves both traversal-safe routes and endpoint-safe teleports. */
 export class AbilityRouteResolver {
   constructor(
@@ -156,6 +173,44 @@ export class AbilityRouteResolver {
       reachedDestination: !!best && best.correction <= .14,
       clampedToRange,
     };
+  }
+
+  /**
+   * Finds a safe Chain Execution endpoint with at most 16 direct probes.
+   * Intermediate collision is deliberately ignored; only the final landing
+   * and enemy-body exclusion determine whether the supernatural jump is safe.
+   */
+  resolveChainExecutionLanding(
+    start: Vector3,
+    enemyPosition: Vector3,
+    maximumDistance: number,
+    ignoredEnemyId: string,
+  ): ChainExecutionLandingResult {
+    if (maximumDistance <= 0 || planarDistance(start, enemyPosition) > maximumDistance + .001) {
+      return { point: null, probes: 0 };
+    }
+    const towardPlayer = new Vector3(start.x - enemyPosition.x, 0, start.z - enemyPosition.z);
+    if (towardPlayer.lengthSquared() > .000001) towardPlayer.normalize();
+    else towardPlayer.set(0, 0, -1);
+    const side = new Vector3(-towardPlayer.z, 0, towardPlayer.x);
+    let probes = 0;
+
+    for (const radius of CHAIN_EXECUTION_SAMPLE_RADII) {
+      for (const [forwardScale, sideScale] of CHAIN_EXECUTION_SAMPLE_DIRECTIONS) {
+        const probe = new Vector3(
+          enemyPosition.x + (towardPlayer.x * forwardScale + side.x * sideScale) * radius,
+          enemyPosition.y,
+          enemyPosition.z + (towardPlayer.z * forwardScale + side.z * sideScale) * radius,
+        );
+        if (planarDistance(start, probe) > maximumDistance + .001) continue;
+        probes += 1;
+        const landing = this.realms.resolveAbilityLanding(probe);
+        if (!landing || this.isBlockedByEnemy(landing.playerPosition, ignoredEnemyId)) continue;
+        if (planarDistance(start, landing.point) > maximumDistance + .001) continue;
+        return { point: landing.point, probes };
+      }
+    }
+    return { point: null, probes };
   }
 
   private stationaryTeleportResult(start: Vector3, clampedToRange: boolean): AbilityRouteResult {

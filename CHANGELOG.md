@@ -2,6 +2,22 @@
 
 All notable changes to Consortium are documented in this file.
 
+## [0.1.2] - 2026-07-20
+
+### Changed
+
+- Chain Execution target acquisition now tests a bounded set of safe enemy endpoints and stops at the first valid landing instead of allocating and sorting broad sample sets for every enemy.
+- Ground Slam is renamed Repulsor Emission; normal and final knockback are doubled, every pulse slows enemies by 70% for 3 seconds, and cooldown is 35 seconds in Main or 17.5 seconds in Torn.
+- Chain Execution debug output now reports acquisition duration, candidates inspected, endpoint probes, and current-chain average/max timings.
+
+### Fixed
+
+- Severe frame stalls during Chain Execution target acquisition.
+
+### Removed
+
+- Exit Plate holographic lock and force-field visuals; the gameplay barrier, lock message, knockback, Blink denial, and ability restrictions remain active.
+
 ## [0.1.1] - 2026-07-20
 
 ### Added

@@ -13,7 +13,7 @@ type BlinkCandidate = { point: Vector3 | null; rawPoint: Vector3 | null; reason:
 
 const PLAYER_GROUND_OFFSET = .97;
 
-/** Focused traversal controller. Ground Slam owns E independently. */
+/** Focused traversal controller. Repulsor Emission owns E independently. */
 export class AbilityController {
   private state: AbilityState = "Idle";
   private ready = false;

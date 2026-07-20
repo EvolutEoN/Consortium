@@ -483,7 +483,7 @@ function openingSteps(difficulty: DifficultyId): TutorialStep[] {
     },
     {
       target: "ability-E",
-      title: "GROUND SLAM",
+      title: "REPULSOR EMISSION",
       body: "Plant the prince’s blade and channel six expanding pulses. The first five push and slow nearby enemies; the final pulse strikes harder and deals damage. Moving interrupts the channel.",
     },
     {

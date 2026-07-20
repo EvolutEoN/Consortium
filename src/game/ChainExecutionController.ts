@@ -36,6 +36,13 @@ export class ChainExecutionController {
   private pendingInitialBlink = false;
   private readonly trails: TrailSegment[] = [];
   private uses = 0;
+  private lastAcquisitionDurationMs = 0;
+  private maxAcquisitionDurationMs = 0;
+  private acquisitionDurationTotalMs = 0;
+  private acquisitionCount = 0;
+  private lastCandidatesInspected = 0;
+  private lastLandingProbes = 0;
+  private chainTargetsSelected = 0;
   private disposed = false;
 
   constructor(
@@ -75,6 +82,7 @@ export class ChainExecutionController {
       this.ui.showMessage(`CHAIN EXECUTION RECHARGING — ${(remaining / 1000).toFixed(1)}s`, 900, 2);
       return true;
     }
+    this.resetAcquisitionDiagnostics();
     if (!this.beginRandomExecution(now, false)) {
       this.ui.showMessage("NO ENEMIES IN RANGE.", 1_050, 2);
       return true;
@@ -119,7 +127,8 @@ export class ChainExecutionController {
 
   debugLine(now = performance.now()) {
     const remaining = Math.max(0, this.cooldownEndsAt - now) / 1000;
-    return `Chain Execution: ${this.state} | ${this.killed}/${CHAIN_EXECUTION_MAX_KILLS} | cooldown ${remaining.toFixed(1)}s | uses ${this.uses}`;
+    const average = this.acquisitionCount > 0 ? this.acquisitionDurationTotalMs / this.acquisitionCount : 0;
+    return `Chain Execution: ${this.state} | ${this.killed}/${CHAIN_EXECUTION_MAX_KILLS} | cooldown ${remaining.toFixed(1)}s | uses ${this.uses} | acquire ${this.lastAcquisitionDurationMs.toFixed(2)}ms avg ${average.toFixed(2)} max ${this.maxAcquisitionDurationMs.toFixed(2)} | candidates ${this.lastCandidatesInspected} probes ${this.lastLandingProbes} targets ${this.chainTargetsSelected}`;
   }
 
   dispose() {
@@ -134,22 +143,23 @@ export class ChainExecutionController {
   }
 
   private beginRandomExecution(now: number, chained: boolean) {
-    const candidates = this.enemies.getChainCandidates(this.player.position, CHAIN_EXECUTION_RANGE)
-      .map((enemy) => ({
-        enemy,
-        route: this.routes.resolveNearestTeleportLanding(
-          this.player.position,
-          enemy.position,
-          CHAIN_EXECUTION_RANGE,
-          enemy.id,
-          0,
-        ),
-      }))
-      .filter(({ route }) => route.point !== null);
+    const startedAt = performance.now();
+    const candidates = this.enemies.getChainCandidates(this.player.position, CHAIN_EXECUTION_RANGE);
+    const firstIndex = candidates.length > 0 ? Math.floor(Math.random() * candidates.length) : 0;
+    let inspected = 0;
+    let probes = 0;
 
-    while (candidates.length) {
-      const index = Math.floor(Math.random() * candidates.length);
-      const { enemy, route } = candidates.splice(index, 1)[0];
+    while (inspected < candidates.length) {
+      const enemy = candidates[(firstIndex + inspected) % candidates.length];
+      inspected += 1;
+      const route = this.routes.resolveChainExecutionLanding(
+        this.player.position,
+        enemy.position,
+        CHAIN_EXECUTION_RANGE,
+        enemy.id,
+      );
+      probes += route.probes;
+      if (!route.point) continue;
       const token = `chain-${now.toFixed(3)}-${Math.random().toString(36).slice(2)}`;
       const reserved = this.enemies.reserveChainEnemy(enemy.id, token);
       if (!reserved || !route.point) continue;
@@ -162,6 +172,7 @@ export class ChainExecutionController {
         this.pendingInitialBlink = true;
         this.player.faceTowards(reserved.position);
         this.blinkChainImpactAt = now + 110;
+        this.recordAcquisition(startedAt, inspected, probes, true);
         return true;
       }
       this.pendingInitialBlink = false;
@@ -171,9 +182,32 @@ export class ChainExecutionController {
       this.player.playBlinkVisual(now);
       this.spawnTrail(before, this.player.position.clone(), now);
       this.blinkChainImpactAt = now + 65;
+      this.recordAcquisition(startedAt, inspected, probes, true);
       return true;
     }
+    this.recordAcquisition(startedAt, inspected, probes, false);
     return false;
+  }
+
+  private resetAcquisitionDiagnostics() {
+    this.lastAcquisitionDurationMs = 0;
+    this.maxAcquisitionDurationMs = 0;
+    this.acquisitionDurationTotalMs = 0;
+    this.acquisitionCount = 0;
+    this.lastCandidatesInspected = 0;
+    this.lastLandingProbes = 0;
+    this.chainTargetsSelected = 0;
+  }
+
+  private recordAcquisition(startedAt: number, inspected: number, probes: number, selected: boolean) {
+    const duration = performance.now() - startedAt;
+    this.lastAcquisitionDurationMs = duration;
+    this.maxAcquisitionDurationMs = Math.max(this.maxAcquisitionDurationMs, duration);
+    this.acquisitionDurationTotalMs += duration;
+    this.acquisitionCount += 1;
+    this.lastCandidatesInspected = inspected;
+    this.lastLandingProbes = probes;
+    if (selected) this.chainTargetsSelected += 1;
   }
 
   private updateCharge(now: number) {
