@@ -47,7 +47,7 @@ All cooldowns started in the Torn Realm are 50% shorter. This includes Blink, Re
 
 Current base tuning:
 
-- Blink: 25-unit range, 10-second Main cooldown.
+- Blink: 25-unit range, 10-second Main cooldown. Unexplored safe destinations are valid and reveal fog after landing.
 - Repulsor Emission: six expanding pulses over a three-second channel, 35-second Main cooldown (17.5 seconds in Torn). Every pulse applies a 70% slow for three seconds; pulses one through five push without damage, while pulse six pushes harder and deals 1 HP. Right-click movement interrupts the remaining channel.
 - Arc Slash: 2 damage, 175-degree authored arc, deep-blue travelling wave, 5-second Main cooldown, 2 HP per kill, and 2.25-unit knockback. The 2.25 impulse is the requested 50% increase over the former 1.5-unit target.
 - Chain Execution: 20-unit acquisition range, up to 10 enemies, 45-second Main cooldown, 4 HP per confirmed kill. `R` chooses a random valid reachable target automatically. If none exists, it shows `NO ENEMIES IN RANGE.` and does not consume the ability.
@@ -129,7 +129,6 @@ Current base tuning:
 | `src/game/PlayerCombatController.ts` | Player health, damage/death/regen, basic attack, Arc Slash |
 | `src/game/AbilityController.ts` | Blink targeting, range, cooldown, and safe endpoint resolution |
 | `src/game/GroundSlamController.ts` | Repulsor Emission channel, pulses, cooldown, VFX, and HUD state |
-| `src/game/ExitGateController.ts` | Locked Exit Plate barrier message and safe knockback; no lock or force-field visuals |
 | `src/game/ChainExecutionController.ts` | Automatic execution chain state machine |
 | `src/game/EnemyEncounterManager.ts` | Group alert/LOS/respawn/guardian lifecycle and authoritative enemy events |
 | `src/game/EnemyController.ts` | Individual enemy health, locomotion, attacks, visuals, knockback |

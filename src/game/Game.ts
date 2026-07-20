@@ -10,7 +10,6 @@ import {
 } from "./DifficultyConfig";
 import type { DifficultyId, DifficultySettings } from "./DifficultyConfig";
 import { EnemyEncounterManager } from "./EnemyEncounterManager";
-import { ExitGateController } from "./ExitGateController";
 import { FogOfWarController } from "./FogOfWarController";
 import { GroundSlamController } from "./GroundSlamController";
 import type { RealmName } from "./ForestMap";
@@ -50,7 +49,6 @@ export class Game {
   private abilities!: AbilityController;
   private chainExecution!: ChainExecutionController;
   private groundSlam!: GroundSlamController;
-  private exitGate!: ExitGateController;
   private combat!: PlayerCombatController;
   private killStreak!: KillStreakController;
   private enemies!: EnemyEncounterManager;
@@ -120,18 +118,14 @@ export class Game {
   }
 
   private async initialize() {
-    const progress = new StartupLoadingProgress((percentage, message) => {
-      if (!this.disposed) this.ui.setLoadingProgress(percentage, message);
+    const progress = new StartupLoadingProgress((percentage, _message) => {
+      if (!this.disposed) this.ui.setLoadingProgress(percentage);
     });
     this.loadingProgress = progress;
     progress.start();
     progress.complete("bootstrap", "Renderer and startup shell ready.");
     const loader = new Level1Loader(this.scene, (update) => {
       progress.updateLevel(update);
-      /* Legacy static callback body intentionally disabled during the
-       * progressive-loading migration.
-      if (!this.disposed) this.ui.setLoading(`${percentage}% — ${message}`);
-      */
     });
     const level = await loader.load();
     if (this.disposed) return;
@@ -225,20 +219,12 @@ export class Game {
       this.chainExecution,
       this.combat,
     );
-    this.exitGate = new ExitGateController(
-      this.player,
-      this.realms,
-      this.ui,
-      () => this.input.cancelHeldMovement(),
-    );
     this.tutorial = new TutorialController(
       this.canvas,
       this.scene,
       this.camera,
       this.ui,
-      this.difficultyId,
       () => this.player.position.clone(),
-      this.player.position.clone(),
       () => this.canOpenContextualTutorial(),
       () => this.pauseForContextualTutorial(),
       (pausedMilliseconds) => this.resumeAfterContextualTutorial(pausedMilliseconds),
@@ -308,7 +294,6 @@ export class Game {
     window.removeEventListener("keydown", this.onValidationKeyDown);
     this.tutorial?.dispose();
     this.input?.dispose();
-    this.exitGate?.dispose();
     this.groundSlam?.dispose();
     this.chainExecution?.dispose();
     this.enemies?.dispose();
@@ -418,7 +403,6 @@ export class Game {
       this.groundSlam.update(now);
       this.chainExecution.update(now);
       if (!this.chainExecution.isActive) this.player.update(delta, this.realms);
-      this.exitGate.update(now);
       if (this.player.takeFallEvent()) this.combat.applyPitDeath(now);
       this.abilities.update(now);
       this.fogOfWar.update(now, this.realms.realm, this.player.position);
@@ -444,8 +428,11 @@ export class Game {
       if (nearbyTutorialTree) this.tutorial.notifyAncientTreeNearby(nearbyTutorialTree);
       const scannedTutorialTree = this.treeAbilities.takeScanTutorialTreePosition();
       if (scannedTutorialTree) this.tutorial.notifyScanCompleted(scannedTutorialTree);
+      if (this.treeAbilities.getNearbyCleanseTutorialTreePosition()) this.tutorial.notifyCleanseOpportunity();
       this.processEnemyEvents(now);
       this.killStreak.update(now);
+
+      if (this.combat.takeDamageTutorialEvent()) this.tutorial.notifyFirstDamage();
 
       const deathEvent = this.combat.takeDeathEvent();
       if (deathEvent) this.beginPlayerDeath(deathEvent, now);
@@ -490,7 +477,9 @@ export class Game {
   private processEnemyEvents(now: number) {
     let message: { text: string; duration: number; priority: number } | null = null;
     for (const event of this.enemies.takeEvents()) {
-      if (event.type === "enemy-hit" && !event.hit.killed) {
+      if (event.type === "encounter-engaged") {
+        this.tutorial.notifyFirstCombat();
+      } else if (event.type === "enemy-hit" && !event.hit.killed) {
         if (!message || message.priority < 1) message = { text: "ENEMY HIT", duration: 550, priority: 1 };
       } else if (event.type === "enemy-killed") {
         this.combat.onEnemyKilled(now);

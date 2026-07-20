@@ -2,6 +2,27 @@
 
 All notable changes to Consortium are documented in this file.
 
+## [0.1.3] - 2026-07-20
+
+### Added
+
+- Progressive contextual tutorial flow.
+- Skip All Tutorials control with persistent completion state and Escape support.
+- Automatic loading-screen gameplay and lore tips.
+
+### Changed
+
+- Opening tutorial reduced from 13 steps to a two-step introduction.
+- Ability guidance now appears during the first authoritative combat encounter.
+- Loading screen simplified to remove technical startup descriptions and numeric percentages.
+- Blink now permits unexplored safe destinations.
+
+### Removed
+
+- Locked Exit Plate force-field and player knockback.
+- Locked Exit Plate traversal and ability-landing restrictions.
+- Fog-of-war visibility requirement for Blink.
+
 ## [0.1.2] - 2026-07-20
 
 ### Changed

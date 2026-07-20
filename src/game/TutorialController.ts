@@ -1,9 +1,18 @@
 import { Matrix, Vector3 } from "@babylonjs/core";
 import type { Camera, Scene } from "@babylonjs/core";
-import type { DifficultyId } from "./DifficultyConfig";
 import type { UIManager } from "./UIManager";
 
-type TutorialFlag = "opening" | "splitPlate" | "tornRealm" | "ancientTree" | "scanResult" | "killStreak" | "exit";
+type TutorialFlag =
+  | "opening"
+  | "firstCombat"
+  | "firstDamage"
+  | "splitPlate"
+  | "tornRealm"
+  | "ancientTree"
+  | "scanResult"
+  | "cleanse"
+  | "killStreak"
+  | "exit";
 type TutorialTarget =
   | "objective"
   | "minimap"
@@ -43,8 +52,8 @@ type QueuedSequence = {
 
 type TutorialCompletion = Record<TutorialFlag, boolean>;
 
-const STORAGE_KEY = "consortium:tutorial:v2";
-const STORAGE_VERSION = 2;
+const STORAGE_KEY = "consortium:tutorial:v3";
+const STORAGE_VERSION = 3;
 const STEP_DEBOUNCE_MS = 180;
 const TARGET_PADDING = 10;
 const ACCENTS: Record<TutorialAccent, string> = {
@@ -53,12 +62,32 @@ const ACCENTS: Record<TutorialAccent, string> = {
   green: "#73eca0",
 };
 
+const TUTORIAL_FLAGS: readonly TutorialFlag[] = [
+  "opening", "firstCombat", "firstDamage", "splitPlate", "tornRealm",
+  "ancientTree", "scanResult", "cleanse", "killStreak", "exit",
+];
+
+const CONTEXT_PRIORITY: Record<Exclude<TutorialFlag, "opening">, number> = {
+  firstCombat: 1,
+  firstDamage: 2,
+  splitPlate: 3,
+  tornRealm: 4,
+  ancientTree: 5,
+  scanResult: 6,
+  cleanse: 7,
+  killStreak: 8,
+  exit: 9,
+};
+
 const EMPTY_COMPLETION: TutorialCompletion = {
   opening: false,
+  firstCombat: false,
+  firstDamage: false,
   splitPlate: false,
   tornRealm: false,
   ancientTree: false,
   scanResult: false,
+  cleanse: false,
   killStreak: false,
   exit: false,
 };
@@ -85,9 +114,7 @@ export class TutorialController {
     private readonly scene: Scene,
     private readonly camera: Camera,
     private readonly ui: UIManager,
-    private readonly difficulty: DifficultyId,
     private readonly getPlayerPosition: () => Vector3,
-    private readonly spawnPosition: Vector3,
     private readonly canOpenContextual: () => boolean,
     private readonly onContextualPause: () => void,
     private readonly onContextualResume: (pausedMilliseconds: number) => void,
@@ -102,15 +129,48 @@ export class TutorialController {
     if (this.disposed || this.completion.opening) return Promise.resolve();
     return new Promise<void>((resolve) => {
       this.openingResolver = resolve;
-      this.openSequence("opening", openingSteps(this.difficulty), false);
+      this.openSequence("opening", openingSteps(), false);
     });
+  }
+
+  notifyFirstCombat() {
+    this.queueContextual("firstCombat", [
+      {
+        target: "ability-Q",
+        title: "ARC SLASH",
+        body: "Press Q to launch a travelling slash through grouped enemies.",
+      },
+      {
+        target: "ability-W",
+        title: "BLINK",
+        body: "Press W to reposition instantly toward the cursor. Blink still requires a safe landing.",
+      },
+      {
+        target: "ability-E",
+        title: "REPULSOR EMISSION",
+        body: "Press E to channel six pulses that push and slow nearby enemies. Moving interrupts the channel.",
+      },
+      {
+        target: "ability-R",
+        title: "CHAIN EXECUTION",
+        body: "Press R when enemies are in range to begin an automatic execution chain.",
+      },
+    ]);
+  }
+
+  notifyFirstDamage() {
+    this.queueContextual("firstDamage", [{
+      target: "health",
+      title: "HEALTH",
+      body: "Enemy attacks drain your health. Recovery depends on difficulty and combat effects.",
+    }]);
   }
 
   notifySplitPlateVisible() {
     this.queueContextual("splitPlate", [{
       target: "prompt",
-      title: "THE SEAM BETWEEN REALMS",
-      body: "A Split Plate opens the seam between two versions of the same place. Stand within it and press F.",
+      title: "SHIFT BETWEEN REALMS",
+      body: "Stand on a Split Plate and press F to cross into the other version of the forest.",
     }]);
   }
 
@@ -119,20 +179,13 @@ export class TutorialController {
       {
         target: "torn-timer",
         title: "REALM STABILITY",
-        body: "The Torn Realm cannot hold forever. When this timer expires, the realm collapses and throws you back.",
+        body: "The Torn Realm collapses when this timer reaches zero.",
         accent: "purple",
       },
       {
         target: "ability-1",
-        title: "PARACAUSAL SIGHT AWAKENS",
-        body: "This power answers only here. When an Ancient Tree’s guardians are silent, it may reveal a hidden pattern.",
-        accent: "purple",
-        circular: true,
-      },
-      {
-        target: "ability-2",
-        title: "BOUND TO THE MAIN REALM",
-        body: "Destructive Force cannot answer here. What is revealed in one realm may matter in another.",
+        title: "PARACAUSAL SIGHT",
+        body: "After defeating an Ancient Tree's guardians, press 1 nearby to reveal its hidden crystal pattern.",
         accent: "purple",
         circular: true,
       },
@@ -142,8 +195,8 @@ export class TutorialController {
   notifyAncientTreeNearby(position: Vector3) {
     this.queueContextual("ancientTree", [{
       target: "tree-world",
-      title: "THE CORRUPTED CROWN",
-      body: "Not every crystal can be broken. In the Torn Realm, discover which crystals answer Paracausal Sight. Then return to the Main Realm, stand near the tree, activate Destructive Force, and strike only those revealed crystals.",
+      title: "ANCIENT TREE",
+      body: "Its correct crystals are revealed in the Torn Realm and destroyed in the Main Realm.",
       accent: "purple",
     }], position);
   }
@@ -151,25 +204,35 @@ export class TutorialController {
   notifyScanCompleted(position: Vector3) {
     this.queueContextual("scanResult", [{
       target: "tree-world",
-      title: "THE PATTERN REVEALED",
-      body: "These highlighted crystals are the correct ones. Remember the pattern, return to the Main Realm, activate Destructive Force near this tree, and break those crystals.",
+      title: "PATTERN REVEALED",
+      body: "Remember the highlighted crystals, then return to this tree in the Main Realm.",
       accent: "purple",
     }], position);
+  }
+
+  notifyCleanseOpportunity() {
+    this.queueContextual("cleanse", [{
+      target: "ability-2",
+      title: "DESTRUCTIVE FORCE",
+      body: "Press 2 near the tree, then strike only the crystals revealed by Paracausal Sight.",
+      accent: "purple",
+      circular: true,
+    }]);
   }
 
   notifyKillStreakStarted() {
     this.queueContextual("killStreak", [{
       target: "streak",
-      title: "THE HUNT REMEMBERS",
-      body: "Each confirmed kill builds the streak. The timer empties after fifteen seconds without another kill. Every five kills deepens the power surrounding the prince and his blade.",
+      title: "KILL STREAK",
+      body: "Continue defeating enemies before the timer expires to build the streak.",
     }]);
   }
 
   notifyExitUnlocked() {
     this.queueContextual("exit", [{
       target: "exit-objective",
-      title: "THE WAY OPENS",
-      body: "The five Ancient Trees are restored. Find the Exit.",
+      title: "THE EXIT IS ACTIVE",
+      body: "The forest is restored. Reach the Exit Plate to complete the level.",
       accent: "green",
     }]);
   }
@@ -201,7 +264,9 @@ export class TutorialController {
   private queueContextual(flag: Exclude<TutorialFlag, "opening">, steps: TutorialStep[], worldPosition?: Vector3) {
     if (this.disposed || this.completion[flag] || this.activeFlag === flag
       || this.queued.some((queued) => queued.flag === flag)) return;
+    if (flag === "exit") this.queued.length = 0;
     this.queued.push({ flag, steps, worldPosition: worldPosition?.clone() });
+    this.queued.sort((left, right) => CONTEXT_PRIORITY[left.flag] - CONTEXT_PRIORITY[right.flag]);
   }
 
   private openSequence(flag: TutorialFlag, steps: TutorialStep[], contextual: boolean, worldPosition?: Vector3) {
@@ -258,9 +323,21 @@ export class TutorialController {
   private finishSequence(now: number) {
     const flag = this.activeFlag;
     if (!flag) return;
-    const pausedMilliseconds = this.contextualPauseStartedAt > 0 ? Math.max(0, now - this.contextualPauseStartedAt) : 0;
     this.completion[flag] = true;
     this.persistCompletion();
+    this.closeActiveSequence(now, flag);
+  }
+
+  private skipAllTutorials(now = performance.now()) {
+    if (!this.isActive) return;
+    for (const flag of TUTORIAL_FLAGS) this.completion[flag] = true;
+    this.queued.length = 0;
+    this.persistCompletion(true);
+    this.closeActiveSequence(now, this.activeFlag);
+  }
+
+  private closeActiveSequence(now: number, closedFlag: TutorialFlag | null) {
+    const pausedMilliseconds = this.contextualPauseStartedAt > 0 ? Math.max(0, now - this.contextualPauseStartedAt) : 0;
     this.activeFlag = null;
     this.activeWorldPosition = null;
     this.steps = [];
@@ -272,7 +349,7 @@ export class TutorialController {
     this.ui.setTutorialActive(false);
     if (pausedMilliseconds > 0) this.onContextualResume(pausedMilliseconds);
     this.canvas.focus({ preventScroll: true });
-    if (flag === "opening") {
+    if (closedFlag === "opening") {
       this.openingResolver?.();
       this.openingResolver = null;
     }
@@ -295,7 +372,6 @@ export class TutorialController {
   private resolveTargetRect(target: TutorialTarget, worldPosition = this.activeWorldPosition): DOMRect | null {
     if (target === null) return null;
     if (target === "player-world") return this.projectWorldRect(this.getPlayerPosition(), 148, 176);
-    if (target === "spawn-world") return this.projectWorldRect(this.spawnPosition, 190, 150);
     if (target === "tree-world") {
       return worldPosition ? this.projectWorldRect(worldPosition.add(new Vector3(0, 3.2, 0)), 300, 360) : null;
     }
@@ -386,7 +462,10 @@ export class TutorialController {
     if (!this.isActive) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.button === 0) this.advance();
+    if (event.button !== 0) return;
+    const target = event.target as Node | null;
+    if (target && this.uiElements.skipButton.contains(target)) this.skipAllTutorials();
+    else this.advance();
   };
 
   private readonly onContextMenu = (event: MouseEvent) => {
@@ -397,9 +476,15 @@ export class TutorialController {
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
     if (!this.isActive) return;
+    if (event.key === "Tab") return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.key === "Enter" || event.key === " ") this.advance();
+    if (event.key === "Escape") {
+      this.skipAllTutorials();
+    } else if (event.key === "Enter" || event.key === " ") {
+      if (document.activeElement === this.uiElements.skipButton) this.skipAllTutorials();
+      else this.advance();
+    }
   };
 
   private readCompletion(): TutorialCompletion {
@@ -410,10 +495,13 @@ export class TutorialController {
       if (parsed.version !== STORAGE_VERSION || !parsed.completion) return { ...EMPTY_COMPLETION };
       return {
         opening: parsed.completion.opening === true,
+        firstCombat: parsed.completion.firstCombat === true,
+        firstDamage: parsed.completion.firstDamage === true,
         splitPlate: parsed.completion.splitPlate === true,
         tornRealm: parsed.completion.tornRealm === true,
         ancientTree: parsed.completion.ancientTree === true,
         scanResult: parsed.completion.scanResult === true,
+        cleanse: parsed.completion.cleanse === true,
         killStreak: parsed.completion.killStreak === true,
         exit: parsed.completion.exit === true,
       };
@@ -422,8 +510,8 @@ export class TutorialController {
     }
   }
 
-  private persistCompletion() {
-    if (this.replaySession) return;
+  private persistCompletion(force = false) {
+    if (this.replaySession && !force) return;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
         version: STORAGE_VERSION,
@@ -435,78 +523,17 @@ export class TutorialController {
   }
 }
 
-function openingSteps(difficulty: DifficultyId): TutorialStep[] {
+function openingSteps(): TutorialStep[] {
   return [
     {
       target: "objective",
-      title: "THE ANCIENT TREES",
-      body: "Five Ancient Trees hold the forest in corruption. Each red mark is unrestored; each green mark is cleansed. Restore all five and the sealed way forward will answer. Use the arrow to tuck this objective away.",
-    },
-    {
-      target: "minimap",
-      title: "THE FOREST REMEMBERS",
-      body: "The map records only the ground you have uncovered. Your marker shows your position and facing while north remains fixed.",
-    },
-    {
-      target: "health",
-      title: "HEALTH",
-      body: "Damage drains this bar. Recovery depends on difficulty, time, and what your abilities take from defeated enemies.",
-    },
-    {
-      target: "realm",
-      title: "CURRENT REALM",
-      body: "This shows which reality currently holds you. Danger, cooldowns, and Realm Abilities change between the Main and Torn Realms.",
-    },
-    {
-      target: "ability-1",
-      title: "PARACAUSAL SIGHT",
-      body: "This Realm Ability is silent in the Main Realm. In the Torn Realm, it reveals what the living forest refuses to show.",
-      accent: "purple",
-      circular: true,
-    },
-    {
-      target: "ability-2",
-      title: "DESTRUCTIVE FORCE",
-      body: "A Main Realm power that lets your blade disturb corruption for a brief window.",
-      accent: "purple",
-      circular: true,
-    },
-    {
-      target: "ability-Q",
-      title: "ARC SLASH",
-      body: "Launch a piercing wave through every enemy caught along its path. Confirmed kills return health to the prince.",
-    },
-    {
-      target: "ability-W",
-      title: "BLINK",
-      body: "Press W to jump directly toward the cursor. The destination must still be safe. Hover this card during play to reveal Blink’s reach.",
-    },
-    {
-      target: "ability-E",
-      title: "REPULSOR EMISSION",
-      body: "Plant the prince’s blade and channel six expanding pulses. The first five push and slow nearby enemies; the final pulse strikes harder and deals damage. Moving interrupts the channel.",
-    },
-    {
-      target: "ability-R",
-      title: "CHAIN EXECUTION",
-      body: "Press R while enemies are within reach. The first target is chosen automatically, and the blade may continue through several others. If no enemy is in range, the ability is not consumed.",
+      title: "YOUR PURPOSE",
+      body: "Cleanse the five Ancient Trees and find the Exit.",
     },
     {
       target: "player-world",
-      title: "MOVE. TURN. STRIKE.",
-      body: "Right-click to move. Left-click to attack. Drag with the middle mouse button to rotate the camera. At a Split Plate, press F to cross the seam between realms.",
-    },
-    {
-      target: "spawn-world",
-      title: "POINT OF RETURN",
-      body: difficulty === "EASY"
-        ? "Your journey begins here. Failure returns you to this point while the forest remembers what you restored."
-        : "Your journey begins here. In Hard mode, death ends the run and the forest resets.",
-    },
-    {
-      target: null,
-      title: "THE FOREST KEEPS ITS SECRETS",
-      body: "One realm may reveal what the other can change. Follow the signs. Do not expect the forest to explain itself.",
+      title: "MOVE AND STRIKE",
+      body: "Right-click to move, left-click to attack, and drag the middle mouse button to rotate the camera.",
       button: "BEGIN",
     },
   ];

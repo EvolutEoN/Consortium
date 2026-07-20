@@ -211,10 +211,6 @@ export class InputManager {
     if (key === "2") { this.treeAbilities.tryActivateCleanseCharge(); return; }
     if (key !== "F") return;
     if (!this.abilities.canRealmShift) return;
-    if (this.realms.isAtExit(this.player.position) && !this.realms.isExitActive) {
-      this.ui.showMessage("EXIT LOCKED — CLEANSE ALL FIVE ANCIENT TREES", 1700);
-      return;
-    }
     if (!this.realms.anchorAtPlayer(this.player.position)) return;
     const cooldownRemaining = this.realms.getShiftCooldownRemainingMs();
     if (cooldownRemaining > 0) {

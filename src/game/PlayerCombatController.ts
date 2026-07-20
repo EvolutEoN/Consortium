@@ -134,6 +134,7 @@ export class PlayerCombatController {
   private totalArcSlashes = 0;
   private totalHits = 0;
   private playerDeaths = 0;
+  private damageTutorialPending = false;
   private invulnerable = false;
   private killRegenEndsAt = 0;
   private lastRegenUpdatedAt = 0;
@@ -274,6 +275,7 @@ export class PlayerCombatController {
     this.ui.playDamageEffect();
     this.player.playHitVisual(now);
     this.ui.showMessage(`PLAYER HIT — ${Math.ceil(appliedAmount)} DAMAGE`, 750, 1);
+    this.damageTutorialPending = true;
     if (this.currentHealth <= 0) this.beginDeath(source, now);
     return true;
   }
@@ -331,6 +333,12 @@ export class PlayerCombatController {
     this.cancelActiveAttacks();
     this.clearTravellingArcSlashes();
     this.updateHud(now);
+  }
+
+  takeDamageTutorialEvent() {
+    const pending = this.damageTutorialPending;
+    this.damageTutorialPending = false;
+    return pending;
   }
 
   shiftTimeline(pausedMilliseconds: number) {

@@ -8,7 +8,7 @@ import type { RealmManager } from "./RealmManager";
 import type { UIManager } from "./UIManager";
 
 export type AbilityState = "Idle" | "BlinkTargeting";
-type BlinkInvalidReason = "AREA NOT VISIBLE" | "INVALID TARGET" | "NO SAFE BLINK LANDING" | "EXIT PLATE LOCKED";
+type BlinkInvalidReason = "INVALID TARGET" | "NO SAFE BLINK LANDING";
 type BlinkCandidate = { point: Vector3 | null; rawPoint: Vector3 | null; reason: BlinkInvalidReason | null };
 
 const PLAYER_GROUND_OFFSET = .97;
@@ -249,12 +249,8 @@ export class AbilityController {
 
   private resolveBlinkCandidate(rawPoint: Vector3 | null): BlinkCandidate {
     if (!rawPoint) return { point: null, rawPoint, reason: "INVALID TARGET" };
-    if (this.realms.isInsideLockedExitBarrier(rawPoint)) return { point: null, rawPoint, reason: "EXIT PLATE LOCKED" };
     const route = this.routes.resolveNearestTeleportLanding(this.player.position, rawPoint, BLINK_RANGE);
     if (!route.point) return { point: null, rawPoint, reason: "NO SAFE BLINK LANDING" };
-    if (!this.fogOfWar.isWorldPositionVisible(route.point, this.realms.realm)) {
-      return { point: null, rawPoint, reason: "AREA NOT VISIBLE" };
-    }
     return { point: route.point, rawPoint, reason: null };
   }
 

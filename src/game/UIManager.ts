@@ -2,6 +2,24 @@ import type { RealmName } from "./RealmManager";
 import { DIFFICULTY_SETTINGS } from "./DifficultyConfig";
 import type { DifficultyId } from "./DifficultyConfig";
 
+const LOADING_TIPS = [
+  "Right-click to move. Hold it to continue steering.",
+  "Middle-mouse drag rotates the camera.",
+  "The Torn Realm halves ability cooldowns—but doubles incoming damage.",
+  "Split Plates are the only stable way to shift between realms.",
+  "Ancient Tree patterns are revealed in the Torn Realm.",
+  "Return to the Main Realm to destroy the revealed crystals.",
+  "Moving interrupts Repulsor Emission.",
+  "Chain Execution is not consumed when no valid enemy is available.",
+  "Blink can cross obstacles, but its final landing must be safe.",
+  "Enemies knocked into pits are defeated instantly.",
+  "Cleansing all five Ancient Trees activates the Exit.",
+  "Fog records where you have explored, but it does not restrict Blink.",
+] as const;
+
+const LOADING_TIP_INTERVAL_MS = 4_000;
+const LOADING_TIP_FADE_MS = 180;
+
 export type AbilityHudMode = "ready" | "active" | "cooldown" | "disabled";
 
 export type TutorialUiElements = {
@@ -13,6 +31,7 @@ export type TutorialUiElements = {
   body: HTMLElement;
   counter: HTMLElement;
   nextButton: HTMLButtonElement;
+  skipButton: HTMLButtonElement;
 };
 
 export interface AbilityHudDisplay {
@@ -46,9 +65,8 @@ export class UIManager {
   private readonly tornTimerValue: HTMLElement;
   private readonly loading: HTMLElement;
   private readonly difficultySelection: HTMLElement;
-  private readonly loadingMessage: HTMLElement;
-  private readonly loadingPercent: HTMLElement;
   private readonly loadingFill: HTMLElement;
+  private readonly loadingTip: HTMLElement;
   private readonly objective: HTMLElement;
   private readonly objectiveContent: HTMLElement;
   private readonly objectiveToggle: HTMLButtonElement;
@@ -66,6 +84,9 @@ export class UIManager {
   private damageFxTimer = 0;
   private killStreakBurstTimer = 0;
   private collapseTimer = 0;
+  private loadingTipTimer = 0;
+  private loadingTipTransitionTimer = 0;
+  private loadingTipIndex = 0;
   private readonly abilityFlashTimers = new Map<string, number>();
   private readonly abilitySlots = new Map<string, HTMLElement>();
   private readonly abilityRenderSignatures = new Map<string, string>();
@@ -86,7 +107,7 @@ export class UIManager {
           </div>
         </div>
       </div>
-      <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
+      <div class="loading"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-state">LOADING</div><div class="loading-track" aria-hidden="true"><div class="loading-fill"></div></div><p class="loading-tip" aria-live="polite">${LOADING_TIPS[0]}</p></div></div>
       <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name" data-tutorial-target="realm">MAIN REALM</div><div class="message"></div>
       <div class="kill-streak hidden" data-tutorial-target="streak" role="status" aria-live="polite"><div class="kill-streak-main"><span>STREAK</span><strong class="kill-streak-count">1</strong><span class="kill-streak-timer">15.0s</span></div><div class="kill-streak-track"><span class="kill-streak-fill"></span></div></div>
       <div class="kill-callout hidden" aria-live="polite"><strong class="kill-callout-text">THE BLADE STIRS</strong><span class="kill-callout-count">STREAK ×1</span></div>
@@ -116,10 +137,13 @@ export class UIManager {
           <span class="tutorial-counter" aria-live="polite">1 / 1</span>
           <h2 id="tutorial-title"></h2>
           <p id="tutorial-body"></p>
-          <button class="tutorial-next" type="button">NEXT</button>
+          <div class="tutorial-actions">
+            <button class="tutorial-next" type="button">NEXT</button>
+            <button class="tutorial-skip" type="button">SKIP ALL TUTORIALS</button>
+          </div>
         </section>
       </div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.channelBar = this.require(".channel-bar"); this.channelFill = this.require(".channel-fill"); this.channelTime = this.require(".channel-label strong"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.channelBar = this.require(".channel-bar"); this.channelFill = this.require(".channel-fill"); this.channelTime = this.require(".channel-label strong"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingFill = this.require(".loading-fill"); this.loadingTip = this.require(".loading-tip"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
     this.objectiveContent = this.require(".objective-content");
     this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
@@ -139,6 +163,7 @@ export class UIManager {
       body: this.require("#tutorial-body"),
       counter: this.require(".tutorial-counter"),
       nextButton: this.require(".tutorial-next") as HTMLButtonElement,
+      skipButton: this.require(".tutorial-skip") as HTMLButtonElement,
     };
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
@@ -173,6 +198,7 @@ export class UIManager {
         this.difficultyCleanup?.();
         this.difficultySelection.classList.add("hidden");
         this.loading.classList.remove("hidden");
+        this.startLoadingTips();
         resolve(difficulty);
       };
       this.difficultyCleanup?.();
@@ -198,20 +224,31 @@ export class UIManager {
     if (active) this.hideAbilityTooltip();
     this.root.classList.toggle("tutorial-active", active);
   }
-  setLoading(text: string) { this.setLoadingProgress(0, text); }
-  setLoadingProgress(percent: number, text: string) {
+  setLoadingProgress(percent: number) {
     const clamped = Math.max(0, Math.min(100, Math.floor(percent)));
-    this.loadingMessage.textContent = text;
-    this.loadingPercent.textContent = `${clamped}%`;
     this.loadingFill.style.width = `${clamped}%`;
     this.loading.classList.remove("hidden", "error");
+    this.startLoadingTips();
+  }
+  startLoadingTips() {
+    if (this.loadingTipTimer) return;
+    this.loadingTip.textContent = LOADING_TIPS[this.loadingTipIndex];
+    this.loadingTipTimer = window.setInterval(this.rotateLoadingTip, LOADING_TIP_INTERVAL_MS);
+  }
+  stopLoadingTips() {
+    window.clearInterval(this.loadingTipTimer);
+    window.clearTimeout(this.loadingTipTransitionTimer);
+    this.loadingTipTimer = 0;
+    this.loadingTipTransitionTimer = 0;
+    this.loadingTip.classList.remove("changing");
   }
   hideLoading() {
+    this.stopLoadingTips();
     // Startup is a full-screen singleton. Clearing every loading overlay also
     // handles a stale UI reference after a development hot reload.
     document.querySelectorAll<HTMLElement>(".loading").forEach((element) => element.classList.add("hidden"));
   }
-  showLoadError(text: string) { this.loading.textContent = text; this.loading.classList.add("error"); this.loading.classList.remove("hidden"); }
+  showLoadError(text: string) { this.stopLoadingTips(); this.loading.textContent = text; this.loading.classList.add("error"); this.loading.classList.remove("hidden"); }
   setObjective(text: string) {
     this.objective.classList.remove("tree-objective", "exit-objective");
     this.objectiveContent.textContent = text;
@@ -474,6 +511,7 @@ export class UIManager {
     this.setTornTimer(null);
   }
   private clearOwnedTimers() {
+    this.stopLoadingTips();
     window.clearTimeout(this.messageTimer);
     window.clearTimeout(this.stabilizedTimer);
     window.clearTimeout(this.shiftTimer);
@@ -494,6 +532,21 @@ export class UIManager {
     this.killStreakBurstTimer = 0;
     this.collapseTimer = 0;
   }
+  private readonly rotateLoadingTip = () => {
+    const showNext = () => {
+      this.loadingTipIndex = (this.loadingTipIndex + 1) % LOADING_TIPS.length;
+      this.loadingTip.textContent = LOADING_TIPS[this.loadingTipIndex];
+      this.loadingTip.classList.remove("changing");
+      this.loadingTipTransitionTimer = 0;
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      showNext();
+      return;
+    }
+    this.loadingTip.classList.add("changing");
+    window.clearTimeout(this.loadingTipTransitionTimer);
+    this.loadingTipTransitionTimer = window.setTimeout(showNext, LOADING_TIP_FADE_MS);
+  };
   private hideTransientEffects() {
     this.message.classList.remove("visible");
     this.message.classList.remove("recharging");

@@ -19,12 +19,13 @@ body { margin: 0; overflow: hidden; }
 .difficulty-hard { border-color: #c6789388; background: linear-gradient(160deg, #351927, #160d16); }
 .difficulty-hard:hover, .difficulty-hard:focus-visible { border-color: #ff7b9d; box-shadow: 0 0 28px #ff4f8338; }
 .loading { position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 37px; background: #070b12f2; color: #ccefff; text-align: center; font: 800 18px/1.5 ui-monospace, monospace; letter-spacing: .12em; white-space: pre-line; }
-.loading-card { width: min(472px, calc(100vw - 74px)); padding: 31px 32px 27px; border: 1px solid #87b9d980; background: #0c1725ed; box-shadow: 0 18px 55px #000a, inset 0 0 32px #5ea6cf13; }
-.loading-title { margin-bottom: 18px; color: #f0fbff; font-size: 21px; letter-spacing: .19em; }
-.loading-message { min-height: 51px; color: #b8d4e7; font-size: 15px; font-weight: 700; line-height: 1.5; letter-spacing: .07em; }
-.loading-track { height: 10px; margin-top: 9px; overflow: hidden; border: 1px solid #87b9d955; background: #050b13; }
+.loading-card { width: min(520px, calc(100vw - 74px)); padding: 34px 36px 30px; border: 1px solid #87b9d980; background: #0c1725ed; box-shadow: 0 18px 55px #000a, inset 0 0 32px #5ea6cf13; }
+.loading-title { margin-bottom: 14px; color: #f0fbff; font-size: 24px; letter-spacing: .22em; }
+.loading-state { color: #b8d4e7; font-size: 14px; letter-spacing: .24em; }
+.loading-track { height: 8px; margin-top: 20px; overflow: hidden; border: 1px solid #87b9d955; background: #050b13; }
 .loading-fill { width: 0; height: 100%; background: linear-gradient(90deg, #4bc4e3, #9ce6ff); box-shadow: 0 0 16px #67dcff99; transition: width .12s linear; }
-.loading-percent { margin-top: 10px; color: #effbff; font-size: 21px; letter-spacing: .12em; }
+.loading-tip { min-height: 48px; margin: 23px auto 0; color: #c7d9e9; font: 650 14px/1.55 system-ui, sans-serif; letter-spacing: .015em; opacity: 1; transition: opacity .18s ease; }
+.loading-tip.changing { opacity: 0; }
 .loading.error { color: #ffb4b4; background: #16090df2; }
 .loading.hidden { display: none; }
 .ability-screen-fx { position: absolute; inset: 0; z-index: 6; pointer-events: none; opacity: 0; }
@@ -190,8 +191,11 @@ body { margin: 0; overflow: hidden; }
 .tutorial-counter { display: block; margin-bottom: 14px; color: var(--tutorial-accent); font: 900 12px/1 ui-monospace, monospace; letter-spacing: .18em; }
 .tutorial-card h2 { margin: 0 0 16px; color: #f3f8ff; font-size: clamp(22px, 3.2vw, 31px); line-height: 1.13; letter-spacing: .1em; text-wrap: balance; }
 .tutorial-card p { margin: 0 auto 24px; max-width: 480px; color: #c9d9eb; font-size: clamp(15px, 1.8vw, 18px); font-weight: 650; line-height: 1.58; text-wrap: pretty; }
+.tutorial-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .tutorial-next { min-width: 132px; padding: 11px 22px; border: 1px solid var(--tutorial-accent); background: color-mix(in srgb, var(--tutorial-accent) 18%, #0b1422 82%); box-shadow: 0 0 18px color-mix(in srgb, var(--tutorial-accent) 26%, transparent); color: #f5fbff; cursor: pointer; font: 900 14px/1 ui-monospace, monospace; letter-spacing: .13em; }
 .tutorial-next:hover, .tutorial-next:focus-visible { outline: 2px solid #fff; outline-offset: 3px; filter: brightness(1.18); }
+.tutorial-skip { padding: 11px 17px; border: 1px solid #7f91a8; background: #0a111dd9; color: #b9c8d9; cursor: pointer; font: 800 12px/1 ui-monospace, monospace; letter-spacing: .08em; }
+.tutorial-skip:hover, .tutorial-skip:focus-visible { outline: 2px solid #dcecff; outline-offset: 3px; border-color: #b9c8d9; color: #f0f6ff; }
 @media (max-width: 620px), (max-height: 650px) {
   .tutorial-card { width: min(500px, calc(100vw - 24px)); max-height: calc(100vh - 20px); padding: 18px 19px; }
   .tutorial-counter { margin-bottom: 9px; }
@@ -199,5 +203,5 @@ body { margin: 0; overflow: hidden; }
   .tutorial-card p { margin-bottom: 16px; font-size: 14px; line-height: 1.45; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tutorial-shade, .tutorial-spotlight-outline, .tutorial-card { transition-duration: .01ms; }
+  .tutorial-shade, .tutorial-spotlight-outline, .tutorial-card, .loading-tip { transition-duration: .01ms; }
 }

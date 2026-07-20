@@ -82,11 +82,6 @@ export class FogOfWarController {
     state.updates += 1;
   }
 
-  isWorldPositionVisible(position: Vector3, realm: RealmName = this.activeRealm) {
-    const sample = this.sampleMask(this.states[realm], position);
-    return sample !== null && this.states[realm].current[sample] >= 128;
-  }
-
   isWorldPositionExplored(position: Vector3, realm: RealmName = this.activeRealm) {
     const sample = this.sampleMask(this.states[realm], position);
     return sample !== null && this.states[realm].explored[sample] >= 32;

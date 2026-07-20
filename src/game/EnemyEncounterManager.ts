@@ -35,6 +35,10 @@ export type { EnemyDamageSource, PlayerDamageTarget } from "./EnemyController";
 
 export type EnemyEncounterEvent =
   | {
+    type: "encounter-engaged";
+    encounterId: string;
+  }
+  | {
     type: "enemy-hit";
     hit: EnemyHitResult;
   }
@@ -589,7 +593,7 @@ export class EnemyEncounterManager {
     if (!keeper) return;
     encounter.sightKeeperId = keeper.id;
     encounter.lastLineOfSightAt = now;
-    encounter.alerted = true;
+    this.markEncounterAlerted(encounter, now);
   }
 
   private findSightKeeper(
@@ -628,9 +632,16 @@ export class EnemyEncounterManager {
   }
 
   private alertEncounter(encounter: EnemyEncounter, now: number) {
-    encounter.alerted = true;
+    this.markEncounterAlerted(encounter, now);
     encounter.lastLineOfSightAt = now;
     encounter.nextLineOfSightCheckAt = Math.min(encounter.nextLineOfSightCheckAt, now);
+  }
+
+  private markEncounterAlerted(encounter: EnemyEncounter, now: number) {
+    if (encounter.alerted) return;
+    encounter.alerted = true;
+    encounter.lastLineOfSightAt = now;
+    this.events.push({ type: "encounter-engaged", encounterId: encounter.id });
   }
 
   private resetEncounterAwareness(encounter: EnemyEncounter, now: number) {

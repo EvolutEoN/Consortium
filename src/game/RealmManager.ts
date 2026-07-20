@@ -96,7 +96,6 @@ export class RealmManager {
   get treeSites() { return this.level.treeSites; }
   get mainSpawnPosition() { return this.level.spawnPosition.clone(); }
   get exitPosition() { return this.level.exitPosition.clone(); }
-  get exitBarrierRadius() { return this.level.exitRadius + .65; }
   get anchorAtPlayer() { return (position: Vector3) => this.anchors.some((anchor) => anchor.contains(position)); }
 
   getRealmRoot(realm: RealmName): TransformNode { return this.level.realms[realm].root; }
@@ -323,14 +322,7 @@ export class RealmManager {
   }
 
   resolveAbilityLanding(position: Vector3): AbilityLanding | null {
-    if (this.isInsideLockedExitBarrier(position)) return null;
     return this.resolveSafeLanding(position, this.surfaceQueryRealmOverride ?? this.active, .52);
-  }
-
-  isInsideLockedExitBarrier(position: Vector3) {
-    return this.active === "MAIN"
-      && !this.exitActivated
-      && planarDistanceSquared(position, this.level.exitPosition) <= this.exitBarrierRadius ** 2;
   }
 
   resolveSafePlayerPosition(position: Vector3) {

@@ -25,6 +25,7 @@ export class TreeAbilityController {
   private scanCooldownDurationMs = SCAN_COOLDOWN_MS;
   private scanTreeId: string | null = null;
   private scanTutorialTreePosition: Vector3 | null = null;
+  private readonly scannedTutorialTreeIds = new Set<string>();
   private scanActivationCount = 0;
   private scanRejectedPressCount = 0;
   private cleanseState: CleanseChargeState = "ready";
@@ -105,6 +106,14 @@ export class TreeAbilityController {
     return position;
   }
 
+  getNearbyCleanseTutorialTreePosition() {
+    if (this.realms.realm !== "MAIN") return null;
+    const tree = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.cleanseRadius);
+    if (!tree || !this.scannedTutorialTreeIds.has(tree.id)) return null;
+    const site = this.realms.treeSites.find((candidate) => candidate.name === tree.id);
+    return site ? new Vector3(site.x, site.y, site.z) : null;
+  }
+
   tryScan() {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
@@ -135,6 +144,7 @@ export class TreeAbilityController {
 
     this.scanRevealEndsAt = now + SCAN_REVEAL_DURATION_MS;
     this.scanTreeId = tree.id;
+    this.scannedTutorialTreeIds.add(tree.id);
     const site = this.realms.treeSites.find((candidate) => candidate.name === tree.id);
     this.scanTutorialTreePosition = site ? new Vector3(site.x, site.y, site.z) : null;
     this.ui.showMessage("PARACAUSAL SIGHT COMPLETE — REMEMBER THE ACTIVE CORES", 1_000, 4);
@@ -172,6 +182,7 @@ export class TreeAbilityController {
     this.clearHover();
     if (outcome === "correct") { this.ui.showMessage("CORE SHATTERED"); return true; }
     if (outcome === "cleansed") {
+      this.scannedTutorialTreeIds.delete(hit.treeId);
       if (this.scanTreeId === hit.treeId) {
         this.scanRevealEndsAt = 0;
         this.scanTreeId = null;
@@ -180,6 +191,7 @@ export class TreeAbilityController {
       return true;
     }
     if (outcome === "wrong") {
+      this.scannedTutorialTreeIds.delete(hit.treeId);
       if (this.scanTreeId === hit.treeId) {
         this.scanRevealEndsAt = 0;
         this.scanTreeId = null;
@@ -207,6 +219,7 @@ export class TreeAbilityController {
 
   onLevelComplete() {
     this.levelFinished = true;
+    this.scannedTutorialTreeIds.clear();
     this.scanTutorialTreePosition = null;
     this.scanRevealEndsAt = 0;
     this.scanCooldownEndsAt = 0;

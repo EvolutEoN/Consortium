@@ -1,7 +1,7 @@
 {
   "name": "consortium",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "A realm-shifting action-adventure prototype built with Babylon.js.",
   "type": "module",
   "scripts": {
