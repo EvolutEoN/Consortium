@@ -302,6 +302,19 @@ export class AbilityController {
     this.updateHud(now);
   }
 
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    if (this.blinkCooldownEndsAt > 0) this.blinkCooldownEndsAt += pausedMilliseconds;
+    if (this.timeShiftCooldownEndsAt > 0) this.timeShiftCooldownEndsAt += pausedMilliseconds;
+    if (this.blinkStartedAt > 0) this.blinkStartedAt += pausedMilliseconds;
+    if (this.blinkRangeHoverStartedAt > 0) this.blinkRangeHoverStartedAt += pausedMilliseconds;
+    if (this.timeShiftStartedAt > 0) this.timeShiftStartedAt += pausedMilliseconds;
+    if (this.timeShiftAnchorTimestamp > 0) this.timeShiftAnchorTimestamp += pausedMilliseconds;
+    if (this.selectedHistoryTimestamp > 0) this.selectedHistoryTimestamp += pausedMilliseconds;
+    if (Number.isFinite(this.lastHistorySampleAt)) this.lastHistorySampleAt += pausedMilliseconds;
+    for (const sample of this.history) sample.timestamp += pausedMilliseconds;
+  }
+
   toggleTimeShiftForValidation(now = performance.now()) {
     if (this.state === "TimeShifting") {
       this.finishTimeShift(now, true);

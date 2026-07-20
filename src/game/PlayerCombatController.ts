@@ -352,6 +352,25 @@ export class PlayerCombatController {
     this.updateHud(now);
   }
 
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    if (this.basicRecoveryEndsAt > 0) this.basicRecoveryEndsAt += pausedMilliseconds;
+    if (this.arcSlashCooldownEndsAt > 0) this.arcSlashCooldownEndsAt += pausedMilliseconds;
+    if (this.attackStateEndsAt > 0) this.attackStateEndsAt += pausedMilliseconds;
+    if (this.killRegenEndsAt > 0) this.killRegenEndsAt += pausedMilliseconds;
+    if (this.lastRegenUpdatedAt > 0) this.lastRegenUpdatedAt += pausedMilliseconds;
+    if (this.timeShiftRecoveryEndsAt > 0) this.timeShiftRecoveryEndsAt += pausedMilliseconds;
+    if (this.lastTimeShiftRecoveryAt > 0) this.lastTimeShiftRecoveryAt += pausedMilliseconds;
+    for (const effect of this.slashEffects) {
+      effect.startsAt += pausedMilliseconds;
+      effect.endsAt += pausedMilliseconds;
+    }
+    for (const slash of this.travellingArcSlashes) {
+      slash.lastUpdatedAt += pausedMilliseconds;
+      slash.expiresAt += pausedMilliseconds;
+    }
+  }
+
   debugLine(now = performance.now()) {
     const basic = Math.max(0, this.basicRecoveryEndsAt - now) / 1000;
     const arc = Math.max(0, this.arcSlashCooldownEndsAt - now) / 1000;

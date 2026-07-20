@@ -4,6 +4,17 @@ import type { DifficultyId } from "./DifficultyConfig";
 
 export type AbilityHudMode = "ready" | "active" | "cooldown" | "disabled";
 
+export type TutorialUiElements = {
+  layer: HTMLElement;
+  panels: Record<"top" | "left" | "right" | "bottom", HTMLElement>;
+  outline: HTMLElement;
+  card: HTMLElement;
+  title: HTMLElement;
+  body: HTMLElement;
+  counter: HTMLElement;
+  nextButton: HTMLButtonElement;
+};
+
 export interface AbilityHudDisplay {
   statusText?: string;
   durationText?: string | null;
@@ -42,6 +53,7 @@ export class UIManager {
   private readonly stabilized: HTMLElement;
   private readonly completion: HTMLElement;
   private readonly abilityTooltip: HTMLElement;
+  private readonly tutorialUi: TutorialUiElements;
   readonly minimapCanvas: HTMLCanvasElement;
   private messageTimer = 0;
   private messagePriority = 0;
@@ -59,6 +71,7 @@ export class UIManager {
   private readonly abilityTooltipCleanups: Array<() => void> = [];
   private difficultyCleanup: (() => void) | null = null;
   private objectiveCollapsed = false;
+  private tutorialActive = false;
 
   constructor(private readonly root: HTMLElement) {
     this.root.innerHTML = `
@@ -73,14 +86,14 @@ export class UIManager {
         </div>
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
-      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name">MAIN REALM</div><div class="message"></div>
-      <div class="kill-streak hidden" role="status" aria-live="polite"><div class="kill-streak-main"><span>STREAK</span><strong class="kill-streak-count">1</strong><span class="kill-streak-timer">30.0s</span></div><div class="kill-streak-track"><span class="kill-streak-fill"></span></div></div>
+      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name" data-tutorial-target="realm">MAIN REALM</div><div class="message"></div>
+      <div class="kill-streak hidden" data-tutorial-target="streak" role="status" aria-live="polite"><div class="kill-streak-main"><span>STREAK</span><strong class="kill-streak-count">1</strong><span class="kill-streak-timer">15.0s</span></div><div class="kill-streak-track"><span class="kill-streak-fill"></span></div></div>
       <div class="kill-callout hidden" aria-live="polite"><strong class="kill-callout-text">THE BLADE STIRS</strong><span class="kill-callout-count">STREAK ×1</span></div>
-      <div class="objective"><div class="objective-content"></div><button class="objective-toggle" type="button" aria-label="Collapse objective panel" aria-expanded="true"><span aria-hidden="true">&#9664;</span></button></div>
-      <div class="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt">Press <b>F</b> to Shift Realm</div>
-      <div class="torn-timer hidden"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
+      <div class="objective" data-tutorial-target="objective"><div class="objective-content"></div><button class="objective-toggle" type="button" aria-label="Collapse objective panel" aria-expanded="true"><span aria-hidden="true">&#9664;</span></button></div>
+      <div class="health" data-tutorial-target="health"><div class="health-header"><span>HEALTH</span><strong>100</strong></div><div class="health-track"><div class="health-fill"></div></div></div><div class="prompt" data-tutorial-target="prompt">Press <b>F</b> to Shift Realm</div>
+      <div class="torn-timer hidden" data-tutorial-target="torn-timer"><span>REALM COLLAPSE</span><strong>01:00</strong></div>
       <div class="debug hidden"></div>
-      <canvas class="minimap hidden" width="200" height="260" role="img" aria-label="Level minimap, Main Realm, north up"></canvas>
+      <canvas class="minimap hidden" data-tutorial-target="minimap" width="200" height="260" role="img" aria-label="Level minimap, Main Realm, north up"></canvas>
       <div class="stabilized hidden"><h1>EXIT PORTAL UNLOCKED</h1><p>FIND THE EXIT</p></div>
       <div class="completion hidden"><h1>LEVEL COMPLETE</h1><p>THE EXIT HAS BEEN REACHED</p></div>
       <div class="ability-bar" aria-label="Abilities">
@@ -90,13 +103,42 @@ export class UIManager {
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
         ${abilityMarkup("E", "Time Shift", "↶", "Press E to instantly rewind up to five seconds. Lost health from that moment recovers gradually.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
-      </div><div class="ability-tooltip" role="status" aria-live="polite"></div>`;
+      </div><div class="ability-tooltip" role="status" aria-live="polite"></div>
+      <div class="tutorial-layer hidden" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" aria-describedby="tutorial-body">
+        <div class="tutorial-shade tutorial-shade-top"></div>
+        <div class="tutorial-shade tutorial-shade-left"></div>
+        <div class="tutorial-shade tutorial-shade-right"></div>
+        <div class="tutorial-shade tutorial-shade-bottom"></div>
+        <div class="tutorial-input-catcher" aria-hidden="true"></div>
+        <div class="tutorial-spotlight-outline" aria-hidden="true"></div>
+        <section class="tutorial-card">
+          <span class="tutorial-counter" aria-live="polite">1 / 1</span>
+          <h2 id="tutorial-title"></h2>
+          <p id="tutorial-body"></p>
+          <button class="tutorial-next" type="button">NEXT</button>
+        </section>
+      </div>`;
     this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
     this.objectiveContent = this.require(".objective-content");
     this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
     this.objectiveToggle.addEventListener("click", this.onObjectiveToggle);
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
+    this.tutorialUi = {
+      layer: this.require(".tutorial-layer"),
+      panels: {
+        top: this.require(".tutorial-shade-top"),
+        left: this.require(".tutorial-shade-left"),
+        right: this.require(".tutorial-shade-right"),
+        bottom: this.require(".tutorial-shade-bottom"),
+      },
+      outline: this.require(".tutorial-spotlight-outline"),
+      card: this.require(".tutorial-card"),
+      title: this.require("#tutorial-title"),
+      body: this.require("#tutorial-body"),
+      counter: this.require(".tutorial-counter"),
+      nextButton: this.require(".tutorial-next") as HTMLButtonElement,
+    };
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability")) {
       const key = slot.dataset.key;
       if (!key) continue;
@@ -142,6 +184,19 @@ export class UIManager {
     });
   }
   skipDifficultySelection() { this.difficultySelection.classList.add("hidden"); }
+  getTutorialUi() { return this.tutorialUi; }
+  getTutorialTarget(id: string) {
+    if (id.startsWith("ability-")) {
+      return this.abilitySlots.get(id.slice("ability-".length)) ?? null;
+    }
+    if (id === "exit-objective") return this.objective.classList.contains("exit-objective") ? this.objective : null;
+    return this.root.querySelector<HTMLElement>(`[data-tutorial-target="${id}"]`);
+  }
+  setTutorialActive(active: boolean) {
+    this.tutorialActive = active;
+    if (active) this.hideAbilityTooltip();
+    this.root.classList.toggle("tutorial-active", active);
+  }
   setLoading(text: string) { this.setLoadingProgress(0, text); }
   setLoadingProgress(percent: number, text: string) {
     const clamped = Math.max(0, Math.min(100, Math.floor(percent)));
@@ -463,7 +518,7 @@ export class UIManager {
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability.flash")) slot.classList.remove("flash");
   }
   private showAbilityTooltip(text: string) {
-    if (!text) return;
+    if (!text || this.tutorialActive) return;
     this.abilityTooltip.textContent = text;
     this.abilityTooltip.classList.add("visible");
   }
@@ -496,6 +551,7 @@ function abilityMarkup(key: string, label: string, icon: string, tooltip: string
 function difficultyMarkup(id: DifficultyId) {
   const difficulty = DIFFICULTY_SETTINGS[id];
   return `<button class="difficulty-option difficulty-${id.toLowerCase()}" type="button" data-difficulty="${id}">
+    ${id === "EASY" ? '<span class="difficulty-recommended">RECOMMENDED</span>' : ""}
     <strong>${difficulty.label}</strong>
     <span>${difficulty.description}</span>
   </button>`;

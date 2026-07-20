@@ -1,4 +1,4 @@
-import { Color3, Constants, Mesh, MeshBuilder, StandardMaterial } from "@babylonjs/core";
+import { Color3, Constants, Mesh, MeshBuilder, StandardMaterial, Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { PlayerController } from "./PlayerController";
 import type { RealmManager } from "./RealmManager";
@@ -24,6 +24,7 @@ export class TreeAbilityController {
   private scanCooldownEndsAt = 0;
   private scanCooldownDurationMs = SCAN_COOLDOWN_MS;
   private scanTreeId: string | null = null;
+  private scanTutorialTreePosition: Vector3 | null = null;
   private scanActivationCount = 0;
   private scanRejectedPressCount = 0;
   private cleanseState: CleanseChargeState = "ready";
@@ -91,6 +92,19 @@ export class TreeAbilityController {
     return this.isValidCrystalInteraction(this.pickCrystal(), now);
   }
 
+  getNearbyTutorialTreePosition() {
+    const tree = this.puzzle.nearestUncleansed(this.player.position, this.puzzle.scanRadius);
+    if (!tree) return null;
+    const site = this.realms.treeSites.find((candidate) => candidate.name === tree.id);
+    return site ? new Vector3(site.x, site.y, site.z) : null;
+  }
+
+  takeScanTutorialTreePosition() {
+    const position = this.scanTutorialTreePosition?.clone() ?? null;
+    this.scanTutorialTreePosition = null;
+    return position;
+  }
+
   tryScan() {
     const now = performance.now();
     if (!this.player.canAcceptInput || this.realms.isTransitioning || this.levelFinished) return;
@@ -121,6 +135,8 @@ export class TreeAbilityController {
 
     this.scanRevealEndsAt = now + SCAN_REVEAL_DURATION_MS;
     this.scanTreeId = tree.id;
+    const site = this.realms.treeSites.find((candidate) => candidate.name === tree.id);
+    this.scanTutorialTreePosition = site ? new Vector3(site.x, site.y, site.z) : null;
     this.ui.showMessage("PARACAUSAL SIGHT COMPLETE — REMEMBER THE ACTIVE CORES", 1_000, 4);
   }
 
@@ -176,6 +192,7 @@ export class TreeAbilityController {
 
   onPlayerDeath(now = performance.now()) {
     this.advanceCleanseState(now);
+    this.scanTutorialTreePosition = null;
     if (this.cleanseState === "active") this.beginCleanseCooldown(now);
     this.clearHover();
     this.setAuraEnabled(false);
@@ -190,6 +207,7 @@ export class TreeAbilityController {
 
   onLevelComplete() {
     this.levelFinished = true;
+    this.scanTutorialTreePosition = null;
     this.scanRevealEndsAt = 0;
     this.scanCooldownEndsAt = 0;
     this.scanTreeId = null;
@@ -203,6 +221,16 @@ export class TreeAbilityController {
     this.scanPulseEndsAt = 0;
     this.ui.setAbilityHud("1", "disabled", 0, 0, null, { statusText: "COMPLETE" });
     this.ui.setAbilityHud("2", "disabled", 0, 0, null, { statusText: "COMPLETE" });
+  }
+
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    if (this.scanRevealEndsAt > 0) this.scanRevealEndsAt += pausedMilliseconds;
+    if (this.scanCooldownEndsAt > 0) this.scanCooldownEndsAt += pausedMilliseconds;
+    if (this.cleanseActiveEndsAt > 0) this.cleanseActiveEndsAt += pausedMilliseconds;
+    if (this.cleanseCooldownEndsAt > 0) this.cleanseCooldownEndsAt += pausedMilliseconds;
+    if (this.scanPulseStartsAt > 0) this.scanPulseStartsAt += pausedMilliseconds;
+    if (this.scanPulseEndsAt > 0) this.scanPulseEndsAt += pausedMilliseconds;
   }
 
   dispose() {

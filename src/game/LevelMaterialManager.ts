@@ -1,6 +1,7 @@
 import { Color3, PBRMaterial, Texture } from "@babylonjs/core";
 import type { AbstractMesh, Material, Scene } from "@babylonjs/core";
 import type { RealmName } from "./ForestMap";
+import { runtimeAssetUrl } from "./runtimeAssetUrl";
 
 export type LevelMaterialRole =
   | "ground"
@@ -16,10 +17,10 @@ type RealmMaterials = Record<LevelMaterialRole, PBRMaterial>;
 
 const CYAN = Color3.FromHexString("#34D8FF");
 
-const PLATE_TEXTURE_ROOT = "/assets/textures/realm-plates";
-const SPAWN_PLATE_TEXTURE_ROOT = "/assets/textures/spawn-plate";
-const EXIT_PLATE_TEXTURE_ROOT = "/assets/textures/exit-plate";
-const CLEANSED_TREE_BASE_URL = "/assets/textures/ancient-tree/rune-tree-cleansed-base.png?revision=2026-07-19-rune-clean-v2";
+const PLATE_TEXTURE_ROOT = runtimeAssetUrl("assets/textures/realm-plates");
+const SPAWN_PLATE_TEXTURE_ROOT = runtimeAssetUrl("assets/textures/spawn-plate");
+const EXIT_PLATE_TEXTURE_ROOT = runtimeAssetUrl("assets/textures/exit-plate");
+const CLEANSED_TREE_BASE_URL = `${runtimeAssetUrl("assets/textures/ancient-tree/rune-tree-cleansed-base.png")}?revision=2026-07-19-rune-clean-v2`;
 
 /**
  * Ancient Trees retain embedded GLB materials, whose UV layouts are authored

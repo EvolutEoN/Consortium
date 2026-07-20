@@ -57,6 +57,11 @@ export class KillStreakController {
     return `Kill streak: ${this.kills} | tier ${this.visualTier}/${MAX_VISUAL_TIER} | expires ${(remaining / 1000).toFixed(1)}s`;
   }
 
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0 || this.kills <= 0) return;
+    this.lastKillAt += pausedMilliseconds;
+  }
+
   dispose() {
     if (this.disposed) return;
     this.reset();

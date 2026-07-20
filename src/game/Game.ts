@@ -30,6 +30,7 @@ import {
 import { StartupLoadingProgress } from "./StartupLoadingProgress";
 import { TreeAbilityController } from "./TreeAbilityController";
 import { TreeCrystalPuzzle } from "./TreeCrystalPuzzle";
+import { TutorialController } from "./TutorialController";
 import { UIManager } from "./UIManager";
 
 export class Game {
@@ -51,6 +52,7 @@ export class Game {
   private enemies!: EnemyEncounterManager;
   private fogOfWar!: FogOfWarController;
   private minimap!: MinimapController;
+  private tutorial!: TutorialController;
   private loadingProgress: StartupLoadingProgress | null = null;
   private ready = false;
   private levelComplete = false;
@@ -100,8 +102,10 @@ export class Game {
       this.ui.skipDifficultySelection();
       await this.initialize();
       if (this.disposed) return;
-      this.ready = true;
       this.ui.hideLoading();
+      await this.tutorial.startOpening();
+      if (this.disposed) return;
+      this.activateGameplay();
     } catch (error) {
       if (this.disposed) return;
       this.loadingProgress?.dispose();
@@ -211,6 +215,18 @@ export class Game {
       this.chainExecution,
       this.combat,
     );
+    this.tutorial = new TutorialController(
+      this.canvas,
+      this.scene,
+      this.camera,
+      this.ui,
+      this.difficultyId,
+      () => this.player.position.clone(),
+      this.player.position.clone(),
+      () => this.canOpenContextualTutorial(),
+      () => this.pauseForContextualTutorial(),
+      (pausedMilliseconds) => this.resumeAfterContextualTutorial(pausedMilliseconds),
+    );
     progress.complete("gameplay", "Player controls and combat abilities ready.");
     if ((import.meta as ImportMeta & { env: { DEV: boolean } }).env.DEV) this.installValidationShortcuts();
     this.ui.setTreeObjective(0, 5);
@@ -245,9 +261,14 @@ export class Game {
       heightFactor: [level.statistics.minimumTreeHeightFactor, level.statistics.maximumTreeHeightFactor],
     }));
     await progress.settle();
-    this.abilities.setReady(true);
+  }
+
+  private activateGameplay() {
+    const now = performance.now();
+    this.abilities.setReady(true, now);
     this.combat.setReady(true);
-    this.chainExecution.setReady(true);
+    this.chainExecution.setReady(true, now);
+    this.ready = true;
     if (this.resumedHardReset) this.ui.showMessage("HARD MODE — NEW RUN STARTED", 1800, 5);
   }
 
@@ -268,6 +289,7 @@ export class Game {
     this.engine.stopRenderLoop(this.renderLoop);
     window.removeEventListener("resize", this.onResize);
     window.removeEventListener("keydown", this.onValidationKeyDown);
+    this.tutorial?.dispose();
     this.input?.dispose();
     this.chainExecution?.dispose();
     this.enemies?.dispose();
@@ -360,6 +382,11 @@ export class Game {
   }
 
   private renderFrame() {
+    this.tutorial?.update();
+    if (this.tutorial?.isActive) {
+      this.scene.render();
+      return;
+    }
     if (this.ready && !this.levelComplete) {
       const delta = Math.min(this.engine.getDeltaTime() / 1000, .05);
       const now = performance.now();
@@ -381,6 +408,7 @@ export class Game {
         this.enemies.onRealmChanged();
         if (enteredRealm === "TORN") {
           this.enemies.onTornRealmEntered((treeId) => this.treePuzzle.isTreeCleansed(treeId));
+          this.tutorial.notifyTornRealmEntered();
         }
       }
       if (!this.realms.isCollapsing && this.collapseCompletesAt <= 0) this.enemies.update(delta, now);
@@ -390,6 +418,10 @@ export class Game {
       this.minimap.update(now, this.realms.realm, this.player.position, this.player.mesh.rotation.y);
       this.cameraOcclusion.update(delta, this.player.position, this.realms.realm);
       this.treeAbilities.update(now);
+      const nearbyTutorialTree = this.treeAbilities.getNearbyTutorialTreePosition();
+      if (nearbyTutorialTree) this.tutorial.notifyAncientTreeNearby(nearbyTutorialTree);
+      const scannedTutorialTree = this.treeAbilities.takeScanTutorialTreePosition();
+      if (scannedTutorialTree) this.tutorial.notifyScanCompleted(scannedTutorialTree);
       this.processEnemyEvents(now);
       this.killStreak.update(now);
 
@@ -400,6 +432,13 @@ export class Game {
       if (this.treePuzzle.takeStabilizedEvent()) {
         this.ui.showForestStabilized();
         this.ui.setExitObjective();
+        this.tutorial.notifyExitUnlocked();
+        this.tutorial.update();
+        if (this.tutorial.isActive) {
+          this.updateUi(now);
+          this.scene.render();
+          return;
+        }
       }
       if (!this.levelComplete
         && !this.abilities.isTimeShifting
@@ -434,6 +473,7 @@ export class Game {
       } else if (event.type === "enemy-killed") {
         this.combat.onEnemyKilled(now);
         this.killStreak.onEnemyKilled(event.hit.enemyId, now);
+        this.tutorial.notifyKillStreakStarted();
       } else if (event.type === "guardian-progress") {
         if (!message || message.priority <= 3) {
           message = {
@@ -452,6 +492,37 @@ export class Game {
       }
     }
     if (message) this.ui.showMessage(message.text, message.duration, message.priority);
+  }
+
+  private canOpenContextualTutorial() {
+    return this.ready
+      && !this.levelComplete
+      && !this.combat.isDead
+      && !this.player.isFalling
+      && !this.realms.isTransitioning
+      && !this.realms.isCollapsing
+      && this.collapseCompletesAt <= 0
+      && this.deathCompletesAt <= 0
+      && !this.chainExecution.isActive
+      && !this.abilities.isTimeShifting;
+  }
+
+  private pauseForContextualTutorial() {
+    this.input.cancelHeldMovement();
+    this.player.stop();
+  }
+
+  private resumeAfterContextualTutorial(pausedMilliseconds: number) {
+    if (pausedMilliseconds <= 0 || this.disposed) return;
+    this.realms.shiftTimeline(pausedMilliseconds);
+    this.abilities.shiftTimeline(pausedMilliseconds);
+    this.combat.shiftTimeline(pausedMilliseconds);
+    this.treeAbilities.shiftTimeline(pausedMilliseconds);
+    this.chainExecution.shiftTimeline(pausedMilliseconds);
+    this.enemies.shiftTimeline(pausedMilliseconds);
+    this.killStreak.shiftTimeline(pausedMilliseconds);
+    if (this.collapseCompletesAt > 0) this.collapseCompletesAt += pausedMilliseconds;
+    if (this.deathCompletesAt > 0) this.deathCompletesAt += pausedMilliseconds;
   }
 
   private beginPlayerDeath(event: PlayerDeathEvent, now: number) {
@@ -511,14 +582,16 @@ export class Game {
     }
     this.ui.setRealm(this.realms.realm);
     const shiftCooldownRemaining = this.realms.getShiftCooldownRemainingMs(now);
-    this.ui.setPrompt(
-      inAnchor
+    const promptVisible = inAnchor
         && this.abilities.canRealmShift
         && !this.realms.isTransitioning
         && !this.realms.isCollapsing
-        && this.player.canAcceptInput,
+        && this.player.canAcceptInput;
+    this.ui.setPrompt(
+      promptVisible,
       shiftCooldownRemaining,
     );
+    if (promptVisible) this.tutorial.notifySplitPlateVisible();
     const tornRemaining = this.realms.isCollapsing ? null : this.realms.getTornRemainingMs(now);
     this.ui.setTornTimer(tornRemaining);
     this.updateTornWarnings(tornRemaining);

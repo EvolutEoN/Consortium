@@ -128,6 +128,7 @@ export class EnemyEncounterManager {
   private readonly placementRepairWarnings = new Set<string>();
   private readonly enemyOccupancy = new Map<string, EnemyController[]>();
   private enemyOccupancyRealm: RealmName | null = null;
+  private pausedTimelineMilliseconds = 0;
 
   constructor(
     private readonly scene: Scene,
@@ -210,6 +211,7 @@ export class EnemyEncounterManager {
   }
 
   executeReservedEnemy(id: string, token: string, now: number) {
+    now = this.timelineNow(now);
     const enemy = this.enemyById.get(id);
     if (!enemy || !enemy.isAlive || !enemy.isReservedBy(token) || enemy.realm !== this.realms.realm) return null;
     const result = enemy.takeDamage(enemy.maxHealth, now);
@@ -240,6 +242,7 @@ export class EnemyEncounterManager {
 
   update(deltaSeconds: number, now: number) {
     if (this.disposed || this.levelComplete) return;
+    now = this.timelineNow(now);
     const activeRealm = this.realms.realm;
     const playerPosition = this.getPlayerPosition().clone();
     this.rebuildEnemyOccupancy(activeRealm);
@@ -293,6 +296,7 @@ export class EnemyEncounterManager {
     damage: number,
     now: number,
   ): EnemyArcDamageResult {
+    now = this.timelineNow(now);
     if (this.disposed || this.levelComplete || damage <= 0 || range <= 0) {
       return { hits: [], hitCount: 0, killCount: 0 };
     }
@@ -336,6 +340,7 @@ export class EnemyEncounterManager {
     ignoredEnemyIds: ReadonlySet<string>,
     now: number,
   ): EnemyArcDamageResult {
+    now = this.timelineNow(now);
     if (this.disposed || this.levelComplete || damage <= 0 || halfWidth <= 0) {
       return { hits: [], hitCount: 0, killCount: 0 };
     }
@@ -388,7 +393,7 @@ export class EnemyEncounterManager {
         this.generateGuardianOrigins(tree, treeIndex, encounter.id)
       ));
       this.clearProjectilesForEncounter(encounter.id);
-      this.resetEncounterAwareness(encounter, performance.now());
+      this.resetEncounterAwareness(encounter, this.timelineNow(performance.now()));
       encounter.cleared = false;
       encounter.respawnDeadline = null;
       encounter.enemies.forEach((enemy, index) => enemy.respawnAt(origins[index]));
@@ -405,14 +410,14 @@ export class EnemyEncounterManager {
     this.clearProjectiles();
     for (const encounter of this.encounters.values()) {
       if (encounter.kind !== "AMBIENT") continue;
-      this.resetEncounterAwareness(encounter, performance.now());
+      this.resetEncounterAwareness(encounter, this.timelineNow(performance.now()));
       for (const enemy of encounter.enemies) enemy.resetToOrigin();
     }
   }
 
   onPlayerDeath() {
     this.clearProjectiles();
-    const now = performance.now();
+    const now = this.timelineNow(performance.now());
     for (const encounter of this.encounters.values()) this.resetEncounterAwareness(encounter, now);
     for (const enemy of this.enemyById.values()) enemy.stopCombat();
   }
@@ -428,6 +433,11 @@ export class EnemyEncounterManager {
     this.levelComplete = true;
     this.clearProjectiles();
     for (const enemy of this.enemyById.values()) enemy.stopCombat();
+  }
+
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    this.pausedTimelineMilliseconds += pausedMilliseconds;
   }
 
   nearbyGuardian(position: Vector3, maximumDistance = 13): NearbyGuardianInfo | null {
@@ -480,6 +490,14 @@ export class EnemyEncounterManager {
     this.enemyOccupancy.clear();
     this.enemyOccupancyRealm = null;
     this.events.length = 0;
+  }
+
+  private timelineNow(now: number) {
+    return now - this.pausedTimelineMilliseconds;
+  }
+
+  private wallNow(timelineNow: number) {
+    return timelineNow + this.pausedTimelineMilliseconds;
   }
 
   private refreshEncounterSight(
@@ -793,7 +811,7 @@ export class EnemyEncounterManager {
     // idempotent even if downstream UI code drains events more than once.
     encounter.cleared = true;
     this.clearProjectilesForEncounter(encounter.id);
-    this.realms.restoreTornRealmDuration(now);
+    this.realms.restoreTornRealmDuration(this.wallNow(now));
     this.events.push({ type: "guardian-cleared", treeId });
   }
 

@@ -242,6 +242,12 @@ export class RealmManager {
     this.collapseActive = false;
   }
 
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    if (this.shiftCooldownEndsAt > 0) this.shiftCooldownEndsAt += pausedMilliseconds;
+    if (this.tornRealmEndsAt > 0) this.tornRealmEndsAt += pausedMilliseconds;
+  }
+
   debugLine(now = performance.now()) {
     const cooldown = this.getShiftCooldownRemainingMs(now);
     const torn = this.getTornRemainingMs(now);

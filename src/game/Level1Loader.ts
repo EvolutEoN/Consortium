@@ -15,9 +15,10 @@ import type { ISceneLoaderAsyncResult, Material, Node, Scene } from "@babylonjs/
 import type { RealmName, TreeSite } from "./ForestMap";
 import { LevelMaterialManager } from "./LevelMaterialManager";
 import { PLAYER_MAX_STEP_HEIGHT } from "./MovementConfig";
+import { runtimeAssetUrl } from "./runtimeAssetUrl";
 
-export const LEVEL1_MAIN_ASSET_PATH = "/assets/levels/level1/level1_main_realm.glb";
-export const LEVEL1_TORN_ASSET_PATH = "/assets/levels/level1/level1_torn_realm.glb";
+export const LEVEL1_MAIN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/level1_main_realm.glb");
+export const LEVEL1_TORN_ASSET_PATH = runtimeAssetUrl("assets/levels/level1/level1_torn_realm.glb");
 export const LEVEL1_MAIN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
 export const LEVEL1_TORN_ASSET_REVISION = "2026-07-20-authored-enemy-zones-textures-r2";
 export const LEVEL1_MAIN_ASSET_URL = `${LEVEL1_MAIN_ASSET_PATH}?revision=${LEVEL1_MAIN_ASSET_REVISION}`;

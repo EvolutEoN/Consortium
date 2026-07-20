@@ -112,6 +112,15 @@ export class ChainExecutionController {
   onRealmChanged(now = performance.now()) { this.cancel(now); }
   onLevelComplete(now = performance.now()) { this.cancel(now); this.ready = false; }
 
+  shiftTimeline(pausedMilliseconds: number) {
+    if (!Number.isFinite(pausedMilliseconds) || pausedMilliseconds <= 0) return;
+    if (this.cooldownEndsAt > 0) this.cooldownEndsAt += pausedMilliseconds;
+    if (this.nextActionAt > 0) this.nextActionAt += pausedMilliseconds;
+    if (this.blinkChainImpactAt > 0) this.blinkChainImpactAt += pausedMilliseconds;
+    this.lastUpdatedAt += pausedMilliseconds;
+    for (const trail of this.trails) trail.endsAt += pausedMilliseconds;
+  }
+
   debugLine(now = performance.now()) {
     const remaining = Math.max(0, this.cooldownEndsAt - now) / 1000;
     return `Chain Execution: ${this.state} | ${this.killed}/${CHAIN_EXECUTION_MAX_KILLS} | cooldown ${remaining.toFixed(1)}s | uses ${this.uses}`;
