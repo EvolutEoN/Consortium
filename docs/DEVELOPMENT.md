@@ -18,3 +18,7 @@ The browser loads production assets from `public/assets/`. These assets, includi
 ## Git conventions
 
 Keep `main` buildable. Use named feature or fix branches for larger changes, stage only relevant files, and use focused conventional commit messages. Never commit `node_modules/`, `dist/`, local screenshots, credentials, or `.env` files.
+
+## Release documentation
+
+Every versioned patch must update `package.json`, both root version entries in `package-lock.json`, `CHANGELOG.md`, `docs/patch-notes/<version>.md`, and the README controls/gameplay text when behaviour changes.

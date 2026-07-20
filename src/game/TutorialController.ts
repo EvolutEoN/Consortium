@@ -43,8 +43,8 @@ type QueuedSequence = {
 
 type TutorialCompletion = Record<TutorialFlag, boolean>;
 
-const STORAGE_KEY = "consortium:tutorial:v1";
-const STORAGE_VERSION = 1;
+const STORAGE_KEY = "consortium:tutorial:v2";
+const STORAGE_VERSION = 2;
 const STEP_DEBOUNCE_MS = 180;
 const TARGET_PADDING = 10;
 const ACCENTS: Record<TutorialAccent, string> = {
@@ -483,8 +483,8 @@ function openingSteps(difficulty: DifficultyId): TutorialStep[] {
     },
     {
       target: "ability-E",
-      title: "TIME SHIFT",
-      body: "Return instantly to where — and how healthy — you were up to five seconds ago. You cannot be harmed during the shift.",
+      title: "GROUND SLAM",
+      body: "Plant the prince’s blade and channel six expanding pulses. The first five push and slow nearby enemies; the final pulse strikes harder and deals damage. Moving interrupts the channel.",
     },
     {
       target: "ability-R",

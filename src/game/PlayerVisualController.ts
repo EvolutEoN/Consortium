@@ -19,7 +19,6 @@ export type PlayerAttackAnimation = ChibiAttackAnimation;
 const PLAYER_CYAN = Color3.FromHexString("#3FCBE8");
 const PLAYER_BLUE = Color3.FromHexString("#247FBF");
 const BLINK_TINT = new Color3(.25, 1, 1);
-const TIME_SHIFT_TINT = new Color3(.48, .58, 1);
 const EXECUTION_TINT = new Color3(.92, .72, .2);
 const STREAK_LOW_COLOUR = Color3.FromHexString("#1748C9");
 const STREAK_HIGH_COLOUR = Color3.FromHexString("#69DFFF");
@@ -43,7 +42,6 @@ export class PlayerVisualController {
   private killStreakFadeEndsAt = 0;
   private streakTrailRunning = false;
   private blinkVisualEndsAt = 0;
-  private timeShiftVisualActive = false;
   private executionVisualActive = false;
   private disposed = false;
 
@@ -115,10 +113,6 @@ export class PlayerVisualController {
     if (this.executionVisualActive) {
       this.character.setTint(EXECUTION_TINT, .36, .96);
       this.character.setAbilityLean(.14);
-    } else if (this.timeShiftVisualActive) {
-      const pulse = Math.sin(now * .014);
-      this.character.setTint(TIME_SHIFT_TINT, .62 + pulse * .12, .82 + pulse * .08);
-      this.character.setAbilityLean(0);
     } else if (now < this.blinkVisualEndsAt) {
       const strength = Math.max(0, Math.min(.8, (this.blinkVisualEndsAt - now) / 460));
       this.character.setTint(BLINK_TINT, strength, 1);
@@ -137,11 +131,6 @@ export class PlayerVisualController {
 
   playBlinkVisual(now: number) {
     this.blinkVisualEndsAt = now + 460;
-  }
-
-  setTimeShiftVisual(active: boolean) {
-    this.timeShiftVisualActive = active;
-    if (!active) this.character.setTint(null);
   }
 
   setExecutionVisual(active: boolean) {
@@ -173,7 +162,6 @@ export class PlayerVisualController {
 
   resetAfterRespawn(now = performance.now()) {
     this.blinkVisualEndsAt = 0;
-    this.timeShiftVisualActive = false;
     this.executionVisualActive = false;
     this.character.resetPose(now);
   }

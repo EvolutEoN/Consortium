@@ -34,6 +34,7 @@ export class PlayerController {
   private movingThisFrame = false;
   private lastVisualUpdateAt = performance.now();
   private disposed = false;
+  private resolveEnemySoftCollision: (before: Vector3, proposed: Vector3) => Vector3 = (_before, proposed) => proposed;
 
   constructor(scene: Scene, spawnPosition: Vector3) {
     this.mesh = MeshBuilder.CreateCapsule("player", { height: 1.8, radius: .48 }, scene);
@@ -132,10 +133,6 @@ export class PlayerController {
     this.visual.playBlinkVisual(now);
   }
 
-  setTimeShiftVisual(active: boolean) {
-    this.visual.setTimeShiftVisual(active);
-  }
-
   setExecutionVisual(active: boolean) {
     this.visual.setExecutionVisual(active);
   }
@@ -143,6 +140,10 @@ export class PlayerController {
   setAbilityLocked(locked: boolean) {
     this.abilityLocked = locked;
     if (locked) this.stop();
+  }
+
+  setEnemySoftCollisionResolver(resolver: (before: Vector3, proposed: Vector3) => Vector3) {
+    this.resolveEnemySoftCollision = resolver;
   }
 
   moveForAbility(surfacePoint: Vector3) {
@@ -339,6 +340,14 @@ export class PlayerController {
     } else {
       this.mesh.moveWithCollisions(new Vector3(direction.x * distance, 0, direction.z * distance));
     }
+
+    const softened = this.resolveEnemySoftCollision(before, this.mesh.position.clone());
+    const softCorrection = new Vector3(
+      softened.x - this.mesh.position.x,
+      0,
+      softened.z - this.mesh.position.z,
+    );
+    if (softCorrection.lengthSquared() > .000001) this.mesh.moveWithCollisions(softCorrection);
 
     const surface = realms.getSurfaceBelow(this.mesh.position);
     if (!surface) {

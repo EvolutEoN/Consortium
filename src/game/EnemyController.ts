@@ -130,6 +130,8 @@ export class EnemyController {
   private nextAttackAt = 0;
   private disposed = false;
   private movingThisFrame = false;
+  private slowMultiplier = 1;
+  private slowEndsAt = 0;
   private reservationToken: string | null = null;
   // Visuals are created enabled, so this cache must start enabled as well.
   // The first fog update can then reliably transition unexplored enemies off.
@@ -183,7 +185,9 @@ export class EnemyController {
     this.collisionBody.parent = this.root;
     this.collisionBody.position.copyFrom(this.gameplayPosition);
     this.collisionBody.isPickable = false;
-    this.collisionBody.checkCollisions = true;
+    // Player obstruction is resolved as tuned soft resistance. The capsule
+    // remains the stable visual/picking root but is not a Babylon hard wall.
+    this.collisionBody.checkCollisions = false;
     this.collisionBody.ellipsoid.set(ENEMY_COLLISION_RADIUS - .01, .9, ENEMY_COLLISION_RADIUS - .01);
     this.collisionBody.ellipsoidOffset.set(0, 0, 0);
     this.collisionMaterial = new StandardMaterial(`enemy-${this.id}-collision-material`, scene);
@@ -320,6 +324,7 @@ export class EnemyController {
     playerPosition: Vector3,
     player: PlayerDamageTarget,
   ): EnemyUpdateResult {
+    if (this.slowEndsAt > 0 && now >= this.slowEndsAt) this.clearMovementSlow();
     this.movingThisFrame = false;
     let projectile: EnemyProjectileLaunch | null = null;
     if (this.alive && !this.disposed && !player.isDead && !this.reservationToken) {
@@ -363,11 +368,18 @@ export class EnemyController {
     this.health = this.maximumHealth;
     this.nextAttackAt = 0;
     this.reservationToken = null;
+    this.clearMovementSlow();
     this.setExecutionTargetable(false);
     this.visual.resetPose();
     this.visual.setEnabled(this.fogVisible);
     this.restoreMaterialState();
     this.updateHealthPips();
+  }
+
+  applyMovementSlow(multiplier: number, durationMs: number, now: number) {
+    if (!this.alive || this.disposed || durationMs <= 0) return;
+    this.slowMultiplier = Math.min(this.slowMultiplier, Math.max(.05, Math.min(1, multiplier)));
+    this.slowEndsAt = Math.max(this.slowEndsAt, now + durationMs);
   }
 
   applyKnockback(direction: Vector3, distance: number, now: number): EnemyHitResult | null {
@@ -407,7 +419,7 @@ export class EnemyController {
     this.root.setEnabled(true);
     this.collisionBody.position.copyFrom(this.gameplayPosition);
     this.collisionBody.rotation.setAll(0);
-    this.collisionBody.checkCollisions = true;
+    this.collisionBody.checkCollisions = false;
     this.health = this.maximumHealth;
     this.alive = true;
     this.dying = false;
@@ -415,6 +427,7 @@ export class EnemyController {
     this.deathEndsAt = 0;
     this.nextAttackAt = 0;
     this.reservationToken = null;
+    this.clearMovementSlow();
     this.movingThisFrame = false;
     this.setExecutionTargetable(false);
     this.visual.resetPose();
@@ -437,8 +450,9 @@ export class EnemyController {
     this.root.setEnabled(true);
     this.gameplayPosition.copyFrom(origin);
     this.collisionBody.position.copyFrom(origin);
-    this.collisionBody.checkCollisions = true;
+    this.collisionBody.checkCollisions = false;
     this.movingThisFrame = false;
+    this.clearMovementSlow();
     return true;
   }
 
@@ -456,6 +470,7 @@ export class EnemyController {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearMovementSlow();
     this.visual.dispose();
     for (const pip of this.healthPips) pip.dispose(false, false);
     this.healthPips.length = 0;
@@ -479,7 +494,7 @@ export class EnemyController {
     const distance = planarDistance(this.position, playerPosition);
     this.face(direction);
     if (distance > this.attackRange) {
-      this.tryMove(direction, this.moveSpeed, deltaSeconds);
+      this.tryMove(direction, this.effectiveMoveSpeed(), deltaSeconds);
       return;
     }
     if (now < this.nextAttackAt || player.isDead) return;
@@ -499,11 +514,11 @@ export class EnemyController {
     this.face(direction);
 
     if (distance > config.preferredMaximumRange) {
-      this.tryMove(direction, this.moveSpeed, deltaSeconds);
+      this.tryMove(direction, this.effectiveMoveSpeed(), deltaSeconds);
     } else if (distance < config.preferredMinimumRange) {
       // Try a direct retreat first; tryMove fans out to either side when the
       // authored surface, map edge, tree clearance, or blocker rejects it.
-      this.tryMove(direction.scale(-1), this.moveSpeed, deltaSeconds);
+      this.tryMove(direction.scale(-1), this.effectiveMoveSpeed(), deltaSeconds);
     }
 
     if (distance > config.preferredMaximumRange + 1.5 || now < this.nextAttackAt) return null;
@@ -529,7 +544,7 @@ export class EnemyController {
       return;
     }
     this.face(direction);
-    this.tryMove(direction, this.moveSpeed * .82, deltaSeconds);
+    this.tryMove(direction, this.effectiveMoveSpeed() * .82, deltaSeconds);
   }
 
   private tryMove(direction: Vector3, speed: number, deltaSeconds: number) {
@@ -571,6 +586,7 @@ export class EnemyController {
     this.deathEndsAt = now + ENEMY_DEATH_VISUAL_MS;
     this.nextAttackAt = Number.POSITIVE_INFINITY;
     this.reservationToken = null;
+    this.clearMovementSlow();
     this.setExecutionTargetable(false);
     this.collisionBody.checkCollisions = false;
     this.healthBarRoot.setEnabled(false);
@@ -650,6 +666,13 @@ export class EnemyController {
       realm: this.realm,
       guardianTreeId: this.guardianTreeId,
     };
+  }
+
+  private effectiveMoveSpeed() { return this.moveSpeed * this.slowMultiplier; }
+
+  private clearMovementSlow() {
+    this.slowMultiplier = 1;
+    this.slowEndsAt = 0;
   }
 
   private restoreMaterialState() {

@@ -95,6 +95,69 @@ export class AbilityRouteResolver {
     return this.stationaryTeleportResult(start, clampedToRange);
   }
 
+  /** Resolves a teleport by validating only deterministic endpoint samples. */
+  resolveNearestTeleportLanding(
+    start: Vector3,
+    requested: Vector3,
+    maximumDistance: number,
+    ignoredEnemyId?: string,
+    minimumDistance = .75,
+  ): AbilityRouteResult {
+    const planar = new Vector3(requested.x - start.x, 0, requested.z - start.z);
+    const requestedDistance = planar.length();
+    if (maximumDistance <= 0 || requestedDistance < .0001) {
+      return { point: null, reachedDestination: false, clampedToRange: false };
+    }
+    const clampedToRange = requestedDistance > maximumDistance;
+    if (clampedToRange) planar.scaleInPlace(maximumDistance / requestedDistance);
+    const intended = new Vector3(start.x + planar.x, requested.y, start.z + planar.z);
+    const back = new Vector3(start.x - intended.x, 0, start.z - intended.z);
+    if (back.lengthSquared() > .000001) back.normalize();
+    else back.set(0, 0, -1);
+    const side = new Vector3(-back.z, 0, back.x);
+    const samples: Vector3[] = [intended];
+    for (let radius = .225; radius <= 2.5001; radius += .225) {
+      // Back toward the player is deliberately first, then stable clockwise samples.
+      for (let index = 0; index < 16; index += 1) {
+        const angle = index * Math.PI * 2 / 16;
+        samples.push(intended.add(back.scale(Math.cos(angle) * radius)).add(side.scale(Math.sin(angle) * radius)));
+      }
+    }
+
+    const candidates = samples.map((probe, order) => {
+      const fromStart = new Vector3(probe.x - start.x, 0, probe.z - start.z);
+      const distance = fromStart.length();
+      if (distance > maximumDistance + .12) {
+        fromStart.scaleInPlace(maximumDistance / distance);
+        probe = new Vector3(start.x + fromStart.x, probe.y, start.z + fromStart.z);
+      }
+      const landing = this.realms.resolveAbilityLanding(probe);
+      if (!landing || this.isBlockedByEnemy(landing.playerPosition, ignoredEnemyId)) return null;
+      const actualDistance = planarDistance(start, landing.point);
+      if (actualDistance < Math.max(0, minimumDistance) || actualDistance > maximumDistance + .001) return null;
+      return {
+        point: landing.point,
+        correction: planarDistance(intended, landing.point),
+        surfacePriority: landing.kind === "path" ? 0 : landing.kind === "ground" ? 1 : 2,
+        actualDistance,
+        order,
+      };
+    }).filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+    candidates.sort((left, right) => {
+      const correction = left.correction - right.correction;
+      if (Math.abs(correction) > .03) return correction;
+      return left.surfacePriority - right.surfacePriority
+        || left.actualDistance - right.actualDistance
+        || left.order - right.order;
+    });
+    const best = candidates[0];
+    return {
+      point: best?.point ?? null,
+      reachedDestination: !!best && best.correction <= .14,
+      clampedToRange,
+    };
+  }
+
   private stationaryTeleportResult(start: Vector3, clampedToRange: boolean): AbilityRouteResult {
     return {
       point: new Vector3(start.x, start.y - PLAYER_GROUND_OFFSET, start.z),

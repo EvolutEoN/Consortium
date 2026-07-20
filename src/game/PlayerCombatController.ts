@@ -114,7 +114,6 @@ type TravellingArcSlash = {
 const ARC_SLASH_TRAVEL_HALF_WIDTH = ARC_SLASH_RANGE * .6;
 const ARC_SLASH_START_OFFSET = .9;
 const ARC_SLASH_SURFACE_HEIGHT = .28;
-const TIME_SHIFT_HEALTH_RECOVERY_MS = 1_200;
 
 export class PlayerCombatController {
   private enemyTargets: CombatEnemyTargets | null = null;
@@ -138,10 +137,6 @@ export class PlayerCombatController {
   private invulnerable = false;
   private killRegenEndsAt = 0;
   private lastRegenUpdatedAt = 0;
-  private timeShiftRecoveryRemaining = 0;
-  private timeShiftRecoveryRatePerMs = 0;
-  private timeShiftRecoveryEndsAt = 0;
-  private lastTimeShiftRecoveryAt = 0;
   private disposed = false;
 
   constructor(
@@ -174,17 +169,6 @@ export class PlayerCombatController {
     this.invulnerable = active;
   }
 
-  recoverHealthTo(historicalHealth: number, now = performance.now()) {
-    this.updateTimeShiftHealthRecovery(now);
-    const recovery = Math.max(0, Math.min(this.maximumHealth, historicalHealth) - this.currentHealth);
-    if (!this.ready || this.dead || this.levelComplete || recovery <= 0) return 0;
-    this.timeShiftRecoveryRemaining = recovery;
-    this.timeShiftRecoveryRatePerMs = recovery / TIME_SHIFT_HEALTH_RECOVERY_MS;
-    this.timeShiftRecoveryEndsAt = now + TIME_SHIFT_HEALTH_RECOVERY_MS;
-    this.lastTimeShiftRecoveryAt = now;
-    return recovery;
-  }
-
   connectEnemyTargets(targets: CombatEnemyTargets) {
     this.enemyTargets = targets;
   }
@@ -197,7 +181,6 @@ export class PlayerCombatController {
 
   update(now: number) {
     this.updateHealthRegeneration(now);
-    this.updateTimeShiftHealthRecovery(now);
     if (this.attackState !== "IDLE" && now >= this.attackStateEndsAt) this.attackState = "IDLE";
     for (let index = this.slashEffects.length - 1; index >= 0; index -= 1) {
       const effect = this.slashEffects[index];
@@ -248,7 +231,7 @@ export class PlayerCombatController {
 
   tryArcSlashAtPointer(clientX: number | null, clientY: number | null, now = performance.now()) {
     if (!this.ready || this.levelComplete || this.dead || this.player.isFalling
-      || !this.player.canAcceptInput || this.abilities.isTimeShifting || this.abilities.isBlinkTargeting
+      || !this.player.canAcceptInput || this.abilities.isBlinkTargeting
       || this.realms.isTransitioning || this.realms.isCollapsing) return false;
     const remaining = Math.max(0, this.arcSlashCooldownEndsAt - now);
     if (remaining > 0) {
@@ -284,7 +267,7 @@ export class PlayerCombatController {
   }
 
   applyDamage(amount: number, source: EnemyDamageSource, now = performance.now()) {
-    if (!this.ready || this.dead || this.levelComplete || this.invulnerable || this.abilities.isTimeShifting || amount <= 0) return false;
+    if (!this.ready || this.dead || this.levelComplete || this.invulnerable || amount <= 0) return false;
     const appliedAmount = amount * (this.realms.realm === "TORN" ? 2 : 1);
     this.currentHealth = Math.max(0, this.currentHealth - appliedAmount);
     this.ui.setHealth(this.currentHealth);
@@ -305,7 +288,6 @@ export class PlayerCombatController {
   }
 
   healToFull() {
-    this.clearTimeShiftHealthRecovery();
     this.currentHealth = this.maximumHealth;
     this.ui.setHealth(this.currentHealth);
   }
@@ -346,7 +328,6 @@ export class PlayerCombatController {
     this.levelComplete = true;
     this.invulnerable = false;
     this.ready = false;
-    this.clearTimeShiftHealthRecovery();
     this.cancelActiveAttacks();
     this.clearTravellingArcSlashes();
     this.updateHud(now);
@@ -359,8 +340,6 @@ export class PlayerCombatController {
     if (this.attackStateEndsAt > 0) this.attackStateEndsAt += pausedMilliseconds;
     if (this.killRegenEndsAt > 0) this.killRegenEndsAt += pausedMilliseconds;
     if (this.lastRegenUpdatedAt > 0) this.lastRegenUpdatedAt += pausedMilliseconds;
-    if (this.timeShiftRecoveryEndsAt > 0) this.timeShiftRecoveryEndsAt += pausedMilliseconds;
-    if (this.lastTimeShiftRecoveryAt > 0) this.lastTimeShiftRecoveryAt += pausedMilliseconds;
     for (const effect of this.slashEffects) {
       effect.startsAt += pausedMilliseconds;
       effect.endsAt += pausedMilliseconds;
@@ -384,7 +363,6 @@ export class PlayerCombatController {
     if (this.disposed) return;
     this.disposed = true;
     this.cancelActiveAttacks();
-    this.clearTimeShiftHealthRecovery();
     this.clearTravellingArcSlashes();
     for (const effect of this.slashEffects) {
       effect.mesh.dispose(false, false);
@@ -414,36 +392,6 @@ export class PlayerCombatController {
     this.restoreHealth(restored);
   }
 
-  private updateTimeShiftHealthRecovery(now: number) {
-    if (this.timeShiftRecoveryRemaining <= 0) return;
-    if (!this.ready || this.dead || this.levelComplete) {
-      this.clearTimeShiftHealthRecovery();
-      return;
-    }
-    const recoveryAt = Math.min(now, this.timeShiftRecoveryEndsAt);
-    const elapsed = Math.max(0, recoveryAt - this.lastTimeShiftRecoveryAt);
-    this.lastTimeShiftRecoveryAt = recoveryAt;
-    const recovery = Math.min(
-      this.timeShiftRecoveryRemaining,
-      elapsed * this.timeShiftRecoveryRatePerMs,
-    );
-    if (recovery > 0) {
-      this.restoreHealth(recovery);
-      this.timeShiftRecoveryRemaining = Math.max(0, this.timeShiftRecoveryRemaining - recovery);
-    }
-    if (now >= this.timeShiftRecoveryEndsAt || this.timeShiftRecoveryRemaining <= .001) {
-      if (this.timeShiftRecoveryRemaining > 0) this.restoreHealth(this.timeShiftRecoveryRemaining);
-      this.clearTimeShiftHealthRecovery();
-    }
-  }
-
-  private clearTimeShiftHealthRecovery() {
-    this.timeShiftRecoveryRemaining = 0;
-    this.timeShiftRecoveryRatePerMs = 0;
-    this.timeShiftRecoveryEndsAt = 0;
-    this.lastTimeShiftRecoveryAt = 0;
-  }
-
   private canAttack(now: number) {
     return this.ready
       && !this.levelComplete
@@ -451,7 +399,6 @@ export class PlayerCombatController {
       && !this.player.isFalling
       && this.player.canAcceptInput
       && !this.abilities.isBlinkTargeting
-      && !this.abilities.isTimeShifting
       && !this.realms.isTransitioning
       && !this.realms.isCollapsing
       && now >= this.attackStateEndsAt;
@@ -460,7 +407,6 @@ export class PlayerCombatController {
   private beginDeath(source: PlayerDeathSource, now: number) {
     if (this.dead) return;
     this.dead = true;
-    this.clearTimeShiftHealthRecovery();
     this.playerDeaths += 1;
     this.cancelActiveAttacks();
     this.clearTravellingArcSlashes();

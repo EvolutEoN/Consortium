@@ -38,7 +38,9 @@ export class UIManager {
   private readonly gameCanvas: HTMLElement | null;
   private readonly shift: HTMLElement;
   private readonly blinkFx: HTMLElement;
-  private readonly timeShiftFx: HTMLElement;
+  private readonly channelBar: HTMLElement;
+  private readonly channelFill: HTMLElement;
+  private readonly channelTime: HTMLElement;
   private readonly collapse: HTMLElement;
   private readonly tornTimer: HTMLElement;
   private readonly tornTimerValue: HTMLElement;
@@ -61,7 +63,6 @@ export class UIManager {
   private stabilizedTimer = 0;
   private shiftTimer = 0;
   private blinkFxTimer = 0;
-  private timeShiftFxTimer = 0;
   private damageFxTimer = 0;
   private killStreakBurstTimer = 0;
   private collapseTimer = 0;
@@ -86,7 +87,7 @@ export class UIManager {
         </div>
       </div>
       <div class="loading" aria-live="polite"><div class="loading-card"><div class="loading-title">CONSORTIUM</div><div class="loading-message">Preparing game startup...</div><div class="loading-track"><div class="loading-fill"></div></div><div class="loading-percent">0%</div></div></div>
-      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="ability-screen-fx time-shift-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name" data-tutorial-target="realm">MAIN REALM</div><div class="message"></div>
+      <div class="shift"></div><div class="ability-screen-fx blink-screen-fx"></div><div class="health-vignette"></div><div class="realm-collapse hidden"><span>TORN REALM COLLAPSE</span></div><div class="realm-name" data-tutorial-target="realm">MAIN REALM</div><div class="message"></div>
       <div class="kill-streak hidden" data-tutorial-target="streak" role="status" aria-live="polite"><div class="kill-streak-main"><span>STREAK</span><strong class="kill-streak-count">1</strong><span class="kill-streak-timer">15.0s</span></div><div class="kill-streak-track"><span class="kill-streak-fill"></span></div></div>
       <div class="kill-callout hidden" aria-live="polite"><strong class="kill-callout-text">THE BLADE STIRS</strong><span class="kill-callout-count">STREAK ×1</span></div>
       <div class="objective" data-tutorial-target="objective"><div class="objective-content"></div><button class="objective-toggle" type="button" aria-label="Collapse objective panel" aria-expanded="true"><span aria-hidden="true">&#9664;</span></button></div>
@@ -101,9 +102,9 @@ export class UIManager {
         ${abilityMarkup("2", "Destructive Force", "✧", "Empower crystal cleansing for a short duration.", false, true)}
         ${abilityMarkup("Q", "Arc Slash", "✦", "Launch a wide glowing-blue travelling slash. Each kill restores 2 health.")}
         ${abilityMarkup("W", "Blink", "◎", "Press W to teleport directly toward the cursor. Hover here to preview range.")}
-        ${abilityMarkup("E", "Time Shift", "↶", "Press E to instantly rewind up to five seconds. Lost health from that moment recovers gradually.")}
+        ${abilityMarkup("E", "Ground Slam", "◉", "Channel for three seconds to emit six pulses. Moving interrupts; the final pulse damages. 30-second cooldown.")}
         ${abilityMarkup("R", "Chain Execution", "◆", "Press R to automatically execute a random enemy in range, then chain nearby enemies. Each kill restores 4 health.")}
-      </div><div class="ability-tooltip" role="status" aria-live="polite"></div>
+      </div><div class="channel-bar hidden" role="status" aria-live="polite"><div class="channel-label"><span>CHANNELING — GROUND SLAM</span><strong>3.0s</strong></div><div class="channel-track"><div class="channel-fill"></div></div></div><div class="ability-tooltip" role="status" aria-live="polite"></div>
       <div class="tutorial-layer hidden" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" aria-describedby="tutorial-body">
         <div class="tutorial-shade tutorial-shade-top"></div>
         <div class="tutorial-shade tutorial-shade-left"></div>
@@ -118,7 +119,7 @@ export class UIManager {
           <button class="tutorial-next" type="button">NEXT</button>
         </section>
       </div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.timeShiftFx = this.require(".time-shift-screen-fx"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.channelBar = this.require(".channel-bar"); this.channelFill = this.require(".channel-fill"); this.channelTime = this.require(".channel-label strong"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingMessage = this.require(".loading-message"); this.loadingPercent = this.require(".loading-percent"); this.loadingFill = this.require(".loading-fill"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
     this.objectiveContent = this.require(".objective-content");
     this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
@@ -236,7 +237,13 @@ export class UIManager {
     this.prompt.classList.toggle("recharging", recharging);
     this.prompt.innerHTML = recharging
       ? `REALM SHIFT RECHARGING — <strong>${seconds(splitCooldownRemainingMs)}</strong>`
-      : "SHIFT READY";
+      : "PRESS F TO SHIFT REALM";
+  }
+
+  setGroundSlamChannel(show: boolean, progress = 0, remainingSeconds = 0) {
+    this.channelBar.classList.toggle("hidden", !show);
+    this.channelFill.style.width = `${Math.max(0, Math.min(1, progress)) * 100}%`;
+    this.channelTime.textContent = `${Math.max(0, remainingSeconds).toFixed(1)}s`;
   }
   setHealth(value: number, maximum = 100) {
     const safeMaximum = Math.max(1, maximum);
@@ -364,14 +371,14 @@ export class UIManager {
     if (status) status.textContent = mode === "disabled"
       ? "LOCKED"
       : display.statusText ?? (mode === "active"
-        ? (key === "W" ? "TARGETING" : key === "E" ? "REWINDING" : "ACTIVE")
+        ? (key === "W" ? "TARGETING" : "ACTIVE")
         : mode === "cooldown" ? "RECHARGING" : "READY");
     if (cooldown) cooldown.textContent = mode === "cooldown" ? `${roundedRemaining.toFixed(1)}s` : "";
     const ratio = totalSeconds > 0 ? Math.max(0, Math.min(1, roundedRemaining / totalSeconds)) : 0;
     slot.style.setProperty("--cooldown-progress", `${ratio * 100}%`);
     if (duration) {
       const durationText = display.durationText === undefined
-        ? durationSeconds === null ? "" : `${durationSeconds.toFixed(1)} / 5.0s`
+        ? durationSeconds === null ? "" : `${durationSeconds.toFixed(1)}s`
         : display.durationText ?? "";
       duration.textContent = durationText;
       duration.classList.toggle("visible", durationText.length > 0);
@@ -396,20 +403,6 @@ export class UIManager {
       this.blinkFx.classList.remove("active");
       this.blinkFxTimer = 0;
     }, 460);
-  }
-  setTimeShiftEffect(active: boolean) {
-    if (!active) window.clearTimeout(this.timeShiftFxTimer);
-    this.timeShiftFx.classList.toggle("active", active);
-  }
-  playTimeShiftEffect(durationMs = 560) {
-    window.clearTimeout(this.timeShiftFxTimer);
-    this.timeShiftFx.classList.remove("active");
-    void this.timeShiftFx.offsetWidth;
-    this.timeShiftFx.classList.add("active");
-    this.timeShiftFxTimer = window.setTimeout(() => {
-      this.timeShiftFx.classList.remove("active");
-      this.timeShiftFxTimer = 0;
-    }, durationMs);
   }
   setTornTimer(remainingMs: number | null) {
     const visible = remainingMs !== null;
@@ -485,7 +478,6 @@ export class UIManager {
     window.clearTimeout(this.stabilizedTimer);
     window.clearTimeout(this.shiftTimer);
     window.clearTimeout(this.blinkFxTimer);
-    window.clearTimeout(this.timeShiftFxTimer);
     window.clearTimeout(this.damageFxTimer);
     window.clearTimeout(this.killStreakBurstTimer);
     window.clearTimeout(this.collapseTimer);
@@ -498,7 +490,6 @@ export class UIManager {
     this.stabilizedTimer = 0;
     this.shiftTimer = 0;
     this.blinkFxTimer = 0;
-    this.timeShiftFxTimer = 0;
     this.damageFxTimer = 0;
     this.killStreakBurstTimer = 0;
     this.collapseTimer = 0;
@@ -512,7 +503,7 @@ export class UIManager {
     this.healthVignette.classList.remove("damage-hit");
     this.clearKillStreak();
     this.gameCanvas?.classList.remove("damage-shake");
-    this.timeShiftFx.classList.remove("active");
+    this.setGroundSlamChannel(false);
     this.collapse.classList.remove("active");
     this.collapse.classList.add("hidden");
     for (const slot of this.root.querySelectorAll<HTMLElement>(".ability.flash")) slot.classList.remove("flash");

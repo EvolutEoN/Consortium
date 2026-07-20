@@ -10,7 +10,9 @@ import {
 } from "./DifficultyConfig";
 import type { DifficultyId, DifficultySettings } from "./DifficultyConfig";
 import { EnemyEncounterManager } from "./EnemyEncounterManager";
+import { ExitGateController } from "./ExitGateController";
 import { FogOfWarController } from "./FogOfWarController";
+import { GroundSlamController } from "./GroundSlamController";
 import type { RealmName } from "./ForestMap";
 import { InputManager } from "./InputManager";
 import { IsometricCameraController } from "./IsometricCameraController";
@@ -47,6 +49,8 @@ export class Game {
   private cameraOcclusion!: CameraOcclusionController;
   private abilities!: AbilityController;
   private chainExecution!: ChainExecutionController;
+  private groundSlam!: GroundSlamController;
+  private exitGate!: ExitGateController;
   private combat!: PlayerCombatController;
   private killStreak!: KillStreakController;
   private enemies!: EnemyEncounterManager;
@@ -160,10 +164,6 @@ export class Game {
       this.ui,
       this.difficulty,
     );
-    this.abilities.setTimeShiftHealthSource(
-      () => this.combat.health,
-      (historicalHealth) => this.combat.recoverHealthTo(historicalHealth),
-    );
     progress.beginPending("gameplay", "Placing combat encounters on authored surfaces...", .62);
     this.enemies = new EnemyEncounterManager(
       this.scene,
@@ -175,6 +175,7 @@ export class Game {
     );
     this.combat.connectEnemyTargets(this.enemies);
     this.abilities.setEnemyBodyBlocker((position, ignoredEnemyId) => this.enemies.isEnemyBodyBlocking(position, ignoredEnemyId));
+    this.player.setEnemySoftCollisionResolver((before, proposed) => this.enemies.resolvePlayerSoftBodyBlock(before, proposed));
     this.lastEnemyRealm = this.realms.realm;
 
     progress.beginPending("scene-ready", "Compiling scene resources...", .68);
@@ -191,6 +192,14 @@ export class Game {
       this.player,
       this.realms,
       this.treePuzzle,
+      this.enemies,
+      this.ui,
+    );
+    this.groundSlam = new GroundSlamController(
+      this.scene,
+      this.player,
+      this.combat,
+      this.realms,
       this.enemies,
       this.ui,
     );
@@ -212,8 +221,16 @@ export class Game {
       this.ui,
       this.treeAbilities,
       this.abilities,
+      this.groundSlam,
       this.chainExecution,
       this.combat,
+    );
+    this.exitGate = new ExitGateController(
+      this.scene,
+      this.player,
+      this.realms,
+      this.ui,
+      () => this.input.cancelHeldMovement(),
     );
     this.tutorial = new TutorialController(
       this.canvas,
@@ -268,6 +285,7 @@ export class Game {
     this.abilities.setReady(true, now);
     this.combat.setReady(true);
     this.chainExecution.setReady(true, now);
+    this.groundSlam.setReady(true, now);
     this.ready = true;
     if (this.resumedHardReset) this.ui.showMessage("HARD MODE — NEW RUN STARTED", 1800, 5);
   }
@@ -291,6 +309,8 @@ export class Game {
     window.removeEventListener("keydown", this.onValidationKeyDown);
     this.tutorial?.dispose();
     this.input?.dispose();
+    this.exitGate?.dispose();
+    this.groundSlam?.dispose();
     this.chainExecution?.dispose();
     this.enemies?.dispose();
     this.combat?.dispose();
@@ -348,10 +368,10 @@ export class Game {
     } else if (event.key === "F10") {
       this.completeObjectiveForValidation();
     } else if (event.key === "F11") {
-      const changed = this.abilities.toggleTimeShiftForValidation();
+      const changed = this.groundSlam.triggerForValidation();
       this.ui.showMessage(changed
-        ? "DEV VALIDATION — TIME SHIFT TOGGLED"
-        : "DEV VALIDATION — TIME SHIFT UNAVAILABLE", 900);
+        ? "DEV VALIDATION — GROUND SLAM CHANNEL STARTED"
+        : "DEV VALIDATION — GROUND SLAM UNAVAILABLE", 900);
     }
   };
 
@@ -396,8 +416,10 @@ export class Game {
       }
       if (this.collapseCompletesAt > 0 && now >= this.collapseCompletesAt) this.completeTornCollapse();
       this.input.update(now);
+      this.groundSlam.update(now);
       this.chainExecution.update(now);
-      if (!this.abilities.isTimeShifting && !this.chainExecution.isActive) this.player.update(delta, this.realms);
+      if (!this.chainExecution.isActive) this.player.update(delta, this.realms);
+      this.exitGate.update(now);
       if (this.player.takeFallEvent()) this.combat.applyPitDeath(now);
       this.abilities.update(now);
       this.fogOfWar.update(now, this.realms.realm, this.player.position);
@@ -406,6 +428,7 @@ export class Game {
         const enteredRealm = this.realms.realm;
         this.lastEnemyRealm = enteredRealm;
         this.enemies.onRealmChanged();
+        this.groundSlam.onRealmChanged(now);
         if (enteredRealm === "TORN") {
           this.enemies.onTornRealmEntered((treeId) => this.treePuzzle.isTreeCleansed(treeId));
           this.tutorial.notifyTornRealmEntered();
@@ -441,7 +464,6 @@ export class Game {
         }
       }
       if (!this.levelComplete
-        && !this.abilities.isTimeShifting
         && !this.combat.isDead
         && this.realms.isExitActive
         && !this.player.isFalling
@@ -451,6 +473,7 @@ export class Game {
         this.treeAbilities.onLevelComplete();
         this.abilities.onLevelComplete(now);
         this.chainExecution.onLevelComplete(now);
+        this.groundSlam.onLevelComplete(now);
         this.combat.onLevelComplete(now);
         this.killStreak.reset();
         this.enemies.onLevelComplete();
@@ -504,7 +527,7 @@ export class Game {
       && this.collapseCompletesAt <= 0
       && this.deathCompletesAt <= 0
       && !this.chainExecution.isActive
-      && !this.abilities.isTimeShifting;
+      && !this.groundSlam.isChanneling;
   }
 
   private pauseForContextualTutorial() {
@@ -519,6 +542,7 @@ export class Game {
     this.combat.shiftTimeline(pausedMilliseconds);
     this.treeAbilities.shiftTimeline(pausedMilliseconds);
     this.chainExecution.shiftTimeline(pausedMilliseconds);
+    this.groundSlam.shiftTimeline(pausedMilliseconds);
     this.enemies.shiftTimeline(pausedMilliseconds);
     this.killStreak.shiftTimeline(pausedMilliseconds);
     if (this.collapseCompletesAt > 0) this.collapseCompletesAt += pausedMilliseconds;
@@ -530,6 +554,7 @@ export class Game {
     this.input.cancelHeldMovement();
     this.abilities.onPlayerDeath(now);
     this.chainExecution.onPlayerDeath(now);
+    this.groundSlam.onPlayerDeath(now);
     this.treeAbilities.onPlayerDeath(now);
     this.killStreak.reset();
     this.enemies.onPlayerDeath();
@@ -632,6 +657,7 @@ export class Game {
       this.treeAbilities.debugLine(),
       this.abilities.debugLine(now),
       this.chainExecution.debugLine(now),
+      this.groundSlam.debugLine(now),
       `Authored density placements: ${stats.procMarkersReplaced} / ${stats.procMarkersFound}`,
       `Ancient source: ${stats.ancientTreeMeshCount} tree meshes + ${stats.ancientCrystalMeshCount} crystal meshes | authored GLB height × ${stats.ancientTreeHeightScale.toFixed(2)}`,
       `Imported roots: ${importedRoots.length} total / ${enabledRoots.length} enabled (${enabledRoots.map((node) => node.metadata?.realm).join(",") || "none"})`,
@@ -647,6 +673,7 @@ export class Game {
     this.input.cancelHeldMovement();
     this.abilities.onPlayerDeath(now);
     this.chainExecution.onPlayerDeath(now);
+    this.groundSlam.onRealmCollapse(now);
     this.enemies.onPlayerDeath();
     this.killStreak.reset();
     this.player.beginRealmCollapseDeath();
@@ -662,6 +689,7 @@ export class Game {
     this.player.respawnAfterRealmCollapse(respawn);
     this.abilities.onRelocation();
     this.chainExecution.onRealmChanged();
+    this.groundSlam.onRealmChanged();
     this.enemies.onRealmChanged();
     this.lastEnemyRealm = this.realms.realm;
     this.collapseCompletesAt = 0;

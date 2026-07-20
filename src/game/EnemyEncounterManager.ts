@@ -19,6 +19,7 @@ import type { RealmName, TreeSite } from "./ForestMap";
 import type { EnemySpawnZone } from "./Level1Loader";
 import type { FogOfWarController } from "./FogOfWarController";
 import type { RealmManager } from "./RealmManager";
+import { PLAYER_ENEMY_BODY_BLOCK_STRENGTH } from "./MovementConfig";
 import {
   EnemyController,
 } from "./EnemyController";
@@ -200,6 +201,29 @@ export class EnemyEncounterManager {
     return false;
   }
 
+  resolvePlayerSoftBodyBlock(before: Vector3, proposed: Vector3) {
+    const result = proposed.clone();
+    const minimumDistance = ENEMY_COLLISION_RADIUS + .46;
+    for (const enemy of this.getRealmEnemies(this.realms.realm)) {
+      if (!enemy.isAlive || enemy.isDying) continue;
+      const enemyPosition = enemy.position;
+      let dx = result.x - enemyPosition.x;
+      let dz = result.z - enemyPosition.z;
+      let distance = Math.hypot(dx, dz);
+      if (distance >= minimumDistance) continue;
+      if (distance < .0001) {
+        dx = before.x - enemyPosition.x;
+        dz = before.z - enemyPosition.z;
+        distance = Math.hypot(dx, dz);
+        if (distance < .0001) { dx = 1; dz = 0; distance = 1; }
+      }
+      const correction = (minimumDistance - distance) * PLAYER_ENEMY_BODY_BLOCK_STRENGTH;
+      result.x += dx / distance * correction;
+      result.z += dz / distance * correction;
+    }
+    return result;
+  }
+
   reserveChainEnemy(id: string, token: string) {
     const enemy = this.enemyById.get(id);
     if (!enemy || enemy.realm !== this.realms.realm || !enemy.reserve(token)) return null;
@@ -329,6 +353,45 @@ export class EnemyEncounterManager {
       hitCount: hits.length,
       killCount: hits.filter((hit) => hit.killed).length,
     };
+  }
+
+  applyGroundSlamPulse(
+    origin: Vector3,
+    radius: number,
+    knockbackDistance: number,
+    slowMultiplier: number,
+    slowDurationMs: number,
+    damage: number,
+    now: number,
+  ) {
+    now = this.timelineNow(now);
+    let affected = 0;
+    let kills = 0;
+    for (const enemy of this.getRealmEnemies(this.realms.realm)) {
+      if (!enemy.isAlive || planarDistance(origin, enemy.position) > radius) continue;
+      affected += 1;
+      enemy.applyMovementSlow(slowMultiplier, slowDurationMs, now);
+      const direction = enemy.position.subtract(origin);
+      if (direction.lengthSquared() < .0001) direction.set(1, 0, 0);
+      const knockbackResult = enemy.applyKnockback(direction, knockbackDistance, now);
+      const encounter = this.requireEncounter(enemy.encounterId);
+      if (knockbackResult) {
+        this.events.push({ type: "enemy-hit", hit: knockbackResult });
+        this.registerKill(encounter, knockbackResult, now);
+        kills += 1;
+        continue;
+      }
+      if (damage <= 0 || !enemy.isAlive) continue;
+      const damageResult = enemy.takeDamage(damage, now);
+      if (!damageResult) continue;
+      this.alertEncounter(encounter, now);
+      this.events.push({ type: "enemy-hit", hit: damageResult });
+      if (damageResult.killed) {
+        this.registerKill(encounter, damageResult, now);
+        kills += 1;
+      }
+    }
+    return { affected, kills };
   }
 
   damageEnemiesAlongSegment(

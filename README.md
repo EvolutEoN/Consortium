@@ -1,6 +1,8 @@
 # Consortium
 
-Consortium is a browser-based 3D isometric action-adventure prototype. Explore a forest across two linked realms, clear the fog of war, cleanse the Ancient Trees, and unlock the exit.
+Consortium v0.1.1 is a browser-based 3D isometric action-adventure prototype. Explore a forest across two linked realms, clear the fog of war, cleanse the Ancient Trees, and unlock the exit.
+
+[Patch Notes — v0.1.1](docs/patch-notes/v0.1.1.md)
 
 ## Technology
 
@@ -32,21 +34,23 @@ npm run build
 | `1` | Scan a nearby Ancient Tree in the Torn Realm after its guardians are defeated |
 | `2` | Activate Cleanse Charge |
 | `Q` | Arc Slash: launch a wide travelling slash; each kill restores 2 health and struck enemies are knocked back; 5-second Main Realm cooldown |
-| `W` | Press once to Blink directly toward the current cursor; hover the W card to preview range; all visibility, collision, pit, and safe-landing restrictions still apply |
-| `E` | Instantly Time Shift to the safe position and health state from up to five seconds ago; the recovered health fills gradually and the player is invulnerable during the rewind |
-| `R` | Chain Execution: automatically acquire a random reachable enemy in range, then blink-chain up to 10 kills; each kill restores 4 health; no target does not consume the ability |
+| `W` | Blink toward the cursor, correcting to the nearest visible safe landing within 25 units; pits, enemies, blockers, and the locked Exit Plate remain invalid |
+| `E` | Ground Slam: channel six pulses over 3 seconds; moving interrupts, the first five push/slow, and the sixth deals 1 HP; 30-second Main cooldown |
+| `R` | Chain Execution: jump through intermediate world collision to safe enemy endpoints, chaining up to 10 kills; each kill restores 4 health; no target does not consume the ability |
 | `` ` `` | Toggle debug overlay |
 
 ## Current gameplay
 
 - Choose Easy or Hard before starting. Easy respawns the prince at the authored Main Realm Spawn Plate with full health while preserving tree, crystal, exit, fog, minimap, and cleared-guardian progress. Hard makes enemies tougher, faster, and more aggressive; death resets the complete run while retaining the selected difficulty.
-- Control a procedural prince with collision-aware movement, a basic multi-target sword attack, the Q Arc Slash, direct-to-cursor safe Blink, Time Shift, and Chain Execution.
+- Control a procedural prince with collision-aware movement, a basic multi-target sword attack, Arc Slash, nearest-safe Blink, Ground Slam, and endpoint-safe Chain Execution.
 - Fight ambient enemy groups placed by authored GLB Spawn Zones in both realms. Each zone uses its named melee/ranged composition and independently restores its full group 3 minutes after every member is defeated.
 - Every uncleansed Ancient Tree has a dedicated Torn Realm group of five guardians: three melee and two ranged. Scan remains locked until all five are defeated, clearing the group restores the active Torn Realm timer to 60 seconds, and the full group returns on a later Torn entry until its tree is cleansed.
 - Shift between the Main and Torn realms at valid Split Plates. Realm state, enemy encounters, guardian clearance, and crystal progress persist across shifts.
 - Torn Realm is a high-risk power state: cooldowns started there are 50% shorter, including the return shift, while all damage received by the player is doubled.
 - Scan a cleared tree in the Torn Realm to reveal its active crystal pattern, then return to the Main Realm, activate Cleanse Charge, and break the valid crystals. Cleansing all five Ancient Trees activates the exit.
-- Enemy attacks use one player-health and death pipeline. Easy death respawns with progression preserved, Hard death resets the run, and entering an authored pit triggers the same lethal-death outcome rather than returning to the latest safe position. Arc Slash can also knock enemies into pits for authoritative kills.
+- Enemy attacks use one player-health and death pipeline. Enemies provide 80% soft movement resistance instead of acting as absolute player walls, while Blink, Chain Execution, spawning, and enemy spacing retain full body exclusion.
+- The locked Exit Plate displays a holographic lock and force field, rejects Blink, and safely knocks the player back until all five Ancient Trees are cleansed.
+- Easy death respawns with progression preserved, Hard death resets the run, and entering an authored pit triggers the same lethal-death outcome. Arc Slash and Ground Slam can knock enemies into pits for authoritative kills.
 - Persistent fog-of-war exploration and discovered minimap markers track progress through the forest, while Spawn, Split, and Exit Plates, camera obstruction handling, realm collapse, and level completion remain active parts of the loop.
 
 ## Project layout
@@ -62,6 +66,6 @@ Use `main` for stable milestones. Create focused feature or fix branches for sub
 
 ## Development status and limitations
 
-This is an in-development prototype, not a released or production-ready game. Gameplay and content are still being iterated. The source authoring files remain local; all required browser runtime assets are under `public/assets/`.
+Version 0.1.1 is the first official gameplay patch for this in-development prototype. Gameplay and content remain in active iteration; all required browser runtime assets are under `public/assets/`.
 
 License: All rights reserved unless otherwise specified.

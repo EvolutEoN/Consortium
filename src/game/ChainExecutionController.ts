@@ -6,7 +6,6 @@ import {
   CHAIN_EXECUTION_CHAIN_DELAY_MS,
   CHAIN_EXECUTION_COOLDOWN_SECONDS,
   CHAIN_EXECUTION_HEAL_PER_KILL,
-  CHAIN_EXECUTION_INITIAL_SPEED_MULTIPLIER,
   CHAIN_EXECUTION_MAX_KILLS,
 } from "./AbilityConfig";
 import { AbilityRouteResolver } from "./AbilityRouteResolver";
@@ -34,7 +33,7 @@ export class ChainExecutionController {
   private killed = 0;
   private nextActionAt = 0;
   private blinkChainImpactAt = 0;
-  private lastUpdatedAt = performance.now();
+  private pendingInitialBlink = false;
   private readonly trails: TrailSegment[] = [];
   private uses = 0;
   private disposed = false;
@@ -68,7 +67,7 @@ export class ChainExecutionController {
     if (key !== "R") return this.isInputLocked;
     event.preventDefault();
     if (event.repeat || this.state !== "IDLE") return true;
-    if (!this.ready || !this.player.canAcceptInput || this.abilities.isBlinkTargeting || this.abilities.isTimeShifting
+    if (!this.ready || !this.player.canAcceptInput || this.abilities.isBlinkTargeting
       || this.realms.isTransitioning || this.realms.isCollapsing || this.combat.isDead) return true;
     const remaining = Math.max(0, this.cooldownEndsAt - now);
     if (remaining > 0) {
@@ -95,13 +94,11 @@ export class ChainExecutionController {
 
   update(now: number) {
     if (this.disposed) return;
-    const delta = Math.min(.05, Math.max(0, now - this.lastUpdatedAt) / 1000);
-    this.lastUpdatedAt = now;
     this.updateTrails(now);
     if (this.isActive && (this.combat.isDead || this.realms.isTransitioning || this.realms.isCollapsing)) {
       this.cancel(now);
     } else if (this.state === "CHARGING") {
-      this.updateCharge(delta, now);
+      this.updateCharge(now);
     } else if (this.state === "CHAINING" && now >= this.nextActionAt) {
       this.findAndBeginNextTarget(now);
     }
@@ -117,7 +114,6 @@ export class ChainExecutionController {
     if (this.cooldownEndsAt > 0) this.cooldownEndsAt += pausedMilliseconds;
     if (this.nextActionAt > 0) this.nextActionAt += pausedMilliseconds;
     if (this.blinkChainImpactAt > 0) this.blinkChainImpactAt += pausedMilliseconds;
-    this.lastUpdatedAt += pausedMilliseconds;
     for (const trail of this.trails) trail.endsAt += pausedMilliseconds;
   }
 
@@ -141,9 +137,15 @@ export class ChainExecutionController {
     const candidates = this.enemies.getChainCandidates(this.player.position, CHAIN_EXECUTION_RANGE)
       .map((enemy) => ({
         enemy,
-        route: this.routes.resolve(this.player.position, enemy.position, CHAIN_EXECUTION_RANGE, enemy.id),
+        route: this.routes.resolveNearestTeleportLanding(
+          this.player.position,
+          enemy.position,
+          CHAIN_EXECUTION_RANGE,
+          enemy.id,
+          0,
+        ),
       }))
-      .filter(({ route }) => route.point !== null && route.reachedDestination);
+      .filter(({ route }) => route.point !== null);
 
     while (candidates.length) {
       const index = Math.floor(Math.random() * candidates.length);
@@ -157,9 +159,12 @@ export class ChainExecutionController {
       this.state = "CHARGING";
       this.enemies.setChainHighlights(new Set());
       if (!chained) {
+        this.pendingInitialBlink = true;
         this.player.faceTowards(reserved.position);
+        this.blinkChainImpactAt = now + 110;
         return true;
       }
+      this.pendingInitialBlink = false;
       const before = this.player.position.clone();
       this.player.blinkToSurface(route.point);
       this.player.faceTowards(reserved.position);
@@ -171,38 +176,30 @@ export class ChainExecutionController {
     return false;
   }
 
-  private updateCharge(deltaSeconds: number, now: number) {
+  private updateCharge(now: number) {
     if (!this.target || !this.targetLanding || !this.target.isAlive) {
       this.findAndBeginNextTarget(now);
       return;
     }
     if (this.blinkChainImpactAt > 0) {
       if (now >= this.blinkChainImpactAt) {
-        this.blinkChainImpactAt = 0;
-        this.impactTarget(now);
+        if (this.pendingInitialBlink) {
+          this.pendingInitialBlink = false;
+          const before = this.player.position.clone();
+          this.player.blinkToSurface(this.targetLanding);
+          this.player.faceTowards(this.target.position);
+          this.player.playBlinkVisual(now);
+          this.spawnTrail(before, this.player.position.clone(), now);
+          this.blinkChainImpactAt = now + 65;
+        } else {
+          this.blinkChainImpactAt = 0;
+          this.impactTarget(now);
+        }
       }
       return;
     }
-    const before = this.player.position.clone();
-    const offset = this.targetLanding.subtract(before);
-    offset.y = 0;
-    const remaining = offset.length();
-    const step = this.player.moveSpeed * CHAIN_EXECUTION_INITIAL_SPEED_MULTIPLIER * deltaSeconds;
-    if (remaining > .13 && step > 0) {
-      const direction = offset.scale(1 / remaining);
-      const next = before.add(direction.scale(Math.min(step, remaining)));
-      const landing = this.realms.resolveAbilityLanding(next);
-      if (!landing || this.enemies.isEnemyBodyBlocking(landing.playerPosition, this.target.id)) {
-        this.cancel(now);
-        return;
-      }
-      this.player.moveForAbility(landing.point);
-      this.player.faceTowards(this.target.position);
-      this.spawnTrail(before, this.player.position.clone(), now);
-      return;
-    }
-    this.player.moveForAbility(this.targetLanding);
-    this.player.faceTowards(this.target.position);
+    // Every endpoint was fully validated before reservation. Intermediate
+    // world geometry is intentionally irrelevant to this supernatural jump.
     this.impactTarget(now);
   }
 
@@ -237,6 +234,7 @@ export class ChainExecutionController {
     this.target = null;
     this.targetLanding = null;
     this.blinkChainImpactAt = 0;
+    this.pendingInitialBlink = false;
     this.state = "IDLE";
     this.cooldownDurationSeconds = CHAIN_EXECUTION_COOLDOWN_SECONDS * (this.realms.realm === "TORN" ? .5 : 1);
     this.cooldownEndsAt = now + this.cooldownDurationSeconds * 1000;
@@ -255,6 +253,7 @@ export class ChainExecutionController {
     this.target = null;
     this.targetLanding = null;
     this.blinkChainImpactAt = 0;
+    this.pendingInitialBlink = false;
     this.state = "IDLE";
     this.player.setAbilityLocked(false);
     this.player.setExecutionVisual(false);

@@ -39,16 +39,16 @@ The objective HUD is collapsible from its right arrow. Five red/green boxes show
 | `2` | Destructive Force; Main-only cleanse window |
 | `Q` | Wide deep-blue travelling Arc Slash |
 | `W` | Direct-to-cursor Blink; hover the W card to show its radius |
-| `E` | Instant five-second Time Shift with historical HP recovery |
+| `E` | Ground Slam; stationary three-second, six-pulse channel |
 | `R` | Automatic random-target Chain Execution in range |
 | Backtick | Toggle debug overlay |
 
-All cooldowns started in the Torn Realm are 50% shorter. This includes Blink, Time Shift, Arc Slash, Chain Execution, Paracausal Sight, and the return Realm Shift cooldown. Destructive Force is Main-only and therefore retains its Main Realm cooldown. Damage received by the player in the Torn Realm is doubled after difficulty tuning.
+All cooldowns started in the Torn Realm are 50% shorter. This includes Blink, Ground Slam, Arc Slash, Chain Execution, Paracausal Sight, and the return Realm Shift cooldown. Destructive Force is Main-only and therefore retains its Main Realm cooldown. Damage received by the player in the Torn Realm is doubled after difficulty tuning.
 
 Current base tuning:
 
 - Blink: 25-unit range, 10-second Main cooldown.
-- Time Shift: up to five seconds of history, 30-second Main cooldown. It immediately returns the player to the safe historical pose, keeps the player invulnerable during the ability, and visibly restores eligible historical health over a short fill.
+- Ground Slam: six expanding pulses over a three-second channel, 30-second Main cooldown. Pulses one through five push and slow without damage; pulse six pushes harder and deals 1 HP. Right-click movement interrupts the remaining channel.
 - Arc Slash: 2 damage, 175-degree authored arc, deep-blue travelling wave, 5-second Main cooldown, 2 HP per kill, and 2.25-unit knockback. The 2.25 impulse is the requested 50% increase over the former 1.5-unit target.
 - Chain Execution: 20-unit acquisition range, up to 10 enemies, 45-second Main cooldown, 4 HP per confirmed kill. `R` chooses a random valid reachable target automatically. If none exists, it shows `NO ENEMIES IN RANGE.` and does not consume the ability.
 - Paracausal Sight: five-second reveal and five-second Torn cooldown (half of its 10-second base).
@@ -75,7 +75,7 @@ Current base tuning:
 
 `PlayerVisualController` and `ChibiCharacterVisual` build the visible characters procedurally from Babylon primitives. The original player capsule and enemy gameplay meshes remain invisible collision/detection bodies.
 
-- Player: cyan faceless chibi, large spherical head, compact torso and limbs, sword, procedural idle/walk/attack/hit/Blink/Time Shift feedback.
+- Player: cyan faceless chibi, large spherical head, compact torso and limbs, sword, procedural idle/walk/attack/hit/Blink/Ground Slam feedback.
 - Melee enemies: the same base faceless chibi proportions in red with a simple melee weapon.
 - Ranged enemies: the same base proportions in purple/orange with a simple ranged weapon/staff.
 - Visual children are non-pickable and collision-disabled.
@@ -127,7 +127,9 @@ Current base tuning:
 | `src/game/PlayerVisualController.ts` | Player chibi and lightweight procedural feedback |
 | `src/game/ChibiCharacterVisual.ts` | Shared configurable chibi construction/animation |
 | `src/game/PlayerCombatController.ts` | Player health, damage/death/regen, basic attack, Arc Slash |
-| `src/game/AbilityController.ts` | Blink and Time Shift |
+| `src/game/AbilityController.ts` | Blink targeting, range, cooldown, and safe endpoint resolution |
+| `src/game/GroundSlamController.ts` | Ground Slam channel, pulses, cooldown, VFX, and HUD state |
+| `src/game/ExitGateController.ts` | Locked Exit Plate visuals, barrier message, and safe knockback |
 | `src/game/ChainExecutionController.ts` | Automatic execution chain state machine |
 | `src/game/EnemyEncounterManager.ts` | Group alert/LOS/respawn/guardian lifecycle and authoritative enemy events |
 | `src/game/EnemyController.ts` | Individual enemy health, locomotion, attacks, visuals, knockback |
@@ -163,7 +165,7 @@ The TypeScript compiler and Vite production build pass. The next manual playtest
 
 1. Right-click the center and edge of multiple pits in both realms; the player should walk to the selected hole, fall, and use the correct Easy/Hard death outcome.
 2. Hit enemies from several Arc Slash angles. Survivors should move approximately 2.25 units unless blocked, and enemies crossing a pit should die exactly once and grant exactly one kill/heal/streak increment.
-3. Cast W, Q, E, R, and Paracausal Sight in Torn and confirm each cooldown overlay uses half its Main duration. Confirm the return `F` cooldown is five seconds after entering Torn.
+3. Cast W, Q, Ground Slam, R, and Paracausal Sight in Torn and confirm each cooldown overlay uses half its Main duration. Confirm the return `F` cooldown is five seconds after entering Torn.
 4. Take identical melee and ranged hits in Main and Torn; Torn should remove exactly twice the health after difficulty tuning.
 5. Confirm the streak tracker has a visible gap below expanded objective content, drains over 15 seconds, progresses toward gold, and resets/fades cleanly.
 6. Confirm the centered narrator callout does not overlap the health bar and rapid Chain Execution kills update one callout rather than stacking.

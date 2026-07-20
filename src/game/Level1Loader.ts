@@ -1482,7 +1482,9 @@ function configureInteractionPlate(
     mesh.visibility = 0;
     mesh.isVisible = true;
     mesh.isPickable = true;
-    mesh.checkCollisions = true;
+    // The spawn helper remains queryable as the authored supporting surface,
+    // but its closed side wall must not become a physical rim around the player.
+    mesh.checkCollisions = authoredObject !== "spawnPlate";
   }
   const collision = extractPlatePlacement(collisionNode, visualName, radiusFactor);
   const planarOffset = Vector3.DistanceSquared(

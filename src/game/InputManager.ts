@@ -2,6 +2,7 @@ import { Vector3 } from "@babylonjs/core";
 import type { Scene } from "@babylonjs/core";
 import type { AbilityController } from "./AbilityController";
 import type { ChainExecutionController } from "./ChainExecutionController";
+import type { GroundSlamController } from "./GroundSlamController";
 import type { MovementSurface } from "./Level1Loader";
 import type { PlayerController } from "./PlayerController";
 import type { PlayerCombatController } from "./PlayerCombatController";
@@ -31,6 +32,7 @@ export class InputManager {
     private readonly ui: UIManager,
     private readonly treeAbilities: TreeAbilityController,
     private readonly abilities: AbilityController,
+    private readonly groundSlam: GroundSlamController,
     private readonly chainExecution: ChainExecutionController,
     private readonly combat: PlayerCombatController,
   ) {
@@ -55,7 +57,7 @@ export class InputManager {
   get heldCommandCount() { return this.heldMovementCommands; }
 
   update(now: number) {
-    if (this.abilities.isBlinkTargeting || this.abilities.isTimeShifting || this.chainExecution.isInputLocked) {
+    if (this.abilities.isBlinkTargeting || this.groundSlam.isChanneling || this.chainExecution.isInputLocked) {
       this.cancelHeldMovement();
       return;
     }
@@ -101,6 +103,11 @@ export class InputManager {
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
     this.hasPointerPosition = true;
+    if (this.groundSlam.isChanneling) {
+      event.preventDefault();
+      if (event.button !== 2) return;
+      this.groundSlam.cancelForMovement();
+    }
     if (this.chainExecution.handlePointerDown(event)) {
       this.cancelHeldMovement();
       return;
@@ -180,6 +187,10 @@ export class InputManager {
 
   private readonly onKeyDown = async (event: KeyboardEvent) => {
     if (isEditableTarget(event.target)) return;
+    if (this.groundSlam.handleKeyDown(event)) {
+      if (event.key.toUpperCase() === "E") this.cancelHeldMovement();
+      return;
+    }
     if (this.chainExecution.handleKeyDown(event)) return;
     if (event.key.toUpperCase() === "Q") {
       event.preventDefault();
@@ -227,13 +238,14 @@ export class InputManager {
   private readonly onKeyUp = (event: KeyboardEvent) => {
     if (isEditableTarget(event.target)) return;
     if (this.chainExecution.isInputLocked) return;
-    this.abilities.handleKeyUp(event);
+    void event;
   };
 
   private readonly onWindowBlur = () => {
     this.cancelHeldMovement();
     this.chainExecution.onPlayerDeath();
     this.abilities.handleFocusLost();
+    this.groundSlam.onFocusLost();
   };
 
   private readonly onVisibilityChange = () => {
@@ -241,6 +253,7 @@ export class InputManager {
     this.cancelHeldMovement();
     this.chainExecution.onPlayerDeath();
     this.abilities.handleFocusLost();
+    this.groundSlam.onFocusLost();
   };
 
   private issueMovementCommand(now: number, heldUpdate: boolean) {
