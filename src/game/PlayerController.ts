@@ -303,11 +303,12 @@ export class PlayerController {
     // notices a plate too late because the ellipsoid has already contacted its
     // vertical rim and blocked horizontal motion.
     const stepProbeDistance = distance + this.mesh.ellipsoid.x + .06;
-    const incomingSurface = realms.getSurfaceBelow(new Vector3(
+    const incomingProbe = new Vector3(
       before.x + direction.x * stepProbeDistance,
       before.y + PLAYER_MAX_STEP_HEIGHT + 1,
       before.z + direction.z * stepProbeDistance,
-    ));
+    );
+    const incomingSurface = realms.getSurfaceBelow(incomingProbe);
     let advanceAcrossSpawnPlateRim = false;
     // The authored plate helper is both a collision mesh and a supporting
     // surface. Raise only for this bounded step so collision does not turn the
@@ -326,10 +327,14 @@ export class PlayerController {
         advanceAcrossSpawnPlateRim = incomingSurface.authoredObject === "spawnPlateCollision";
       }
     }
-    const enterVerifiedPit = this.destinationSurface === "pit" && incomingSurface?.kind === "pit";
-    if (enterVerifiedPit) {
+    const enterVerifiedPit = this.destinationSurface === "pit"
+      && realms.getPitSurfaceBelowInRealm(incomingProbe, realms.realm) !== null;
+    const enterUnsupportedDrop = currentSurface !== null && incomingSurface === null;
+    if (enterVerifiedPit || enterUnsupportedDrop) {
       // A pit destination is intentional. Allow only this verified small step
-      // across the authored pit rim so the capsule can become pit-supported.
+      // across the authored pit rim. Unsupported authored gaps use the same
+      // bounded step so levels without pit helper meshes can still enter the
+      // existing fall pipeline instead of stopping at an invisible edge.
       this.mesh.position.x += direction.x * distance;
       this.mesh.position.z += direction.z * distance;
     } else if (advanceAcrossSpawnPlateRim) {
@@ -351,8 +356,7 @@ export class PlayerController {
 
     const surface = realms.getSurfaceBelow(this.mesh.position);
     if (!surface) {
-      this.mesh.position.copyFrom(before);
-      this.stop();
+      this.beginFall();
       return;
     }
 

@@ -9,6 +9,7 @@ const MAX_VISUAL_TIER = 10;
 export class KillStreakController {
   private readonly countedEnemyIds = new Set<string>();
   private kills = 0;
+  private longestKills = 0;
   private lastKillAt = 0;
   private visualTier = 0;
   private callout = "";
@@ -19,11 +20,14 @@ export class KillStreakController {
     private readonly ui: UIManager,
   ) {}
 
+  get longestStreak() { return this.longestKills; }
+
   onEnemyKilled(enemyId: string, now = performance.now()) {
     if (this.disposed || this.countedEnemyIds.has(enemyId)) return false;
     if (this.kills > 0 && now - this.lastKillAt >= KILL_STREAK_TIMEOUT_MS) this.reset(now);
     this.countedEnemyIds.add(enemyId);
     this.kills += 1;
+    this.longestKills = Math.max(this.longestKills, this.kills);
     this.lastKillAt = now;
     this.callout = calloutForKills(this.kills);
     this.visualTier = Math.min(MAX_VISUAL_TIER, Math.floor(this.kills / KILLS_PER_VISUAL_TIER));

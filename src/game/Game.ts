@@ -34,6 +34,8 @@ import { TreeCrystalPuzzle } from "./TreeCrystalPuzzle";
 import { TutorialController } from "./TutorialController";
 import { UIManager } from "./UIManager";
 
+const HARD_RELOAD_DELAY_MS = 2_000;
+
 export class Game {
   private readonly engine: Engine;
   private readonly scene: Scene;
@@ -65,6 +67,8 @@ export class Game {
   private collapseCompletesAt = 0;
   private deathCompletesAt = 0;
   private hardReloadTimer = 0;
+  private gameplayStartAt = 0;
+  private wasInsideExitPlate = false;
   private lastEnemyRealm: RealmName = "MAIN";
   private lastNearbyGuardianTree: string | null = null;
   private tornWarningTier = 0;
@@ -267,6 +271,7 @@ export class Game {
 
   private activateGameplay() {
     const now = performance.now();
+    this.gameplayStartAt = now;
     this.abilities.setReady(true, now);
     this.combat.setReady(true);
     this.chainExecution.setReady(true, now);
@@ -449,11 +454,26 @@ export class Game {
           return;
         }
       }
+      const insideExitPlate = !this.player.isFalling && this.realms.isAtExit(this.player.position);
+      if (insideExitPlate && !this.wasInsideExitPlate && !this.realms.isExitActive) {
+        this.ui.showInactiveExitNotice();
+      }
+      this.wasInsideExitPlate = insideExitPlate;
       if (!this.levelComplete
         && !this.combat.isDead
         && this.realms.isExitActive
-        && !this.player.isFalling
-        && this.realms.isAtExit(this.player.position)) {
+        && insideExitPlate) {
+        const runSummary = {
+          difficulty: this.difficultyId,
+          elapsedMs: Math.max(0, now - this.gameplayStartAt),
+          enemiesDefeated: this.enemies.totalKills,
+          treesCleansed: this.treePuzzle.totalCleansed,
+          realmShifts: this.realms.totalSuccessfulShifts,
+          deaths: this.combat.deathCount,
+          damageTaken: this.combat.damageReceived,
+          longestKillStreak: this.killStreak.longestStreak,
+          finalRealm: this.realms.realm,
+        };
         this.levelComplete = true;
         this.input.cancelHeldMovement();
         this.treeAbilities.onLevelComplete();
@@ -466,7 +486,10 @@ export class Game {
         this.realms.stopTimersForLevelComplete();
         this.collapseCompletesAt = 0;
         this.player.lockControls();
-        this.ui.showLevelComplete();
+        this.ui.showPostDimensionalCombatReport(runSummary, () => {
+          if (this.difficultyId === "HARD") retainHardDifficultyForRestart();
+          window.location.reload();
+        });
       }
 
       this.updateUi(now);
@@ -533,6 +556,7 @@ export class Game {
     this.groundSlam.shiftTimeline(pausedMilliseconds);
     this.enemies.shiftTimeline(pausedMilliseconds);
     this.killStreak.shiftTimeline(pausedMilliseconds);
+    if (this.gameplayStartAt > 0) this.gameplayStartAt += pausedMilliseconds;
     if (this.collapseCompletesAt > 0) this.collapseCompletesAt += pausedMilliseconds;
     if (this.deathCompletesAt > 0) this.deathCompletesAt += pausedMilliseconds;
   }
@@ -546,14 +570,13 @@ export class Game {
     this.treeAbilities.onPlayerDeath(now);
     this.killStreak.reset();
     this.enemies.onPlayerDeath();
-    this.deathCompletesAt = now + (event.source === "PIT" ? PLAYER_PIT_RESPAWN_MS : PLAYER_DEATH_RESPAWN_MS);
-    if (event.source === "PIT") {
-      this.ui.showMessage("MISSION FAILED — FELL INTO THE ABYSS", 1_900, 6);
-    } else if (this.difficultyId === "HARD") {
-      this.ui.showMessage("PLAYER DEFEATED — HARD RUN RESETTING", 1_500, 6);
-    } else {
-      this.ui.showMessage("PLAYER DEFEATED — RETURNING TO MAIN SPAWN", 1_500, 6);
-    }
+    this.deathCompletesAt = this.difficultyId === "HARD"
+      ? now
+      : now + (event.source === "PIT" ? PLAYER_PIT_RESPAWN_MS : PLAYER_DEATH_RESPAWN_MS);
+    this.ui.showDeathState({
+      mode: this.difficultyId,
+      cause: event.source === "PIT" ? "PIT" : "COMBAT",
+    });
   }
 
   private completePlayerDeath(now: number) {
@@ -561,8 +584,10 @@ export class Game {
     this.deathCompletesAt = 0;
     if (this.difficultyId === "HARD") {
       retainHardDifficultyForRestart();
-      this.ui.showMessage("HARD MODE — FULL RUN RESET", 1_200, 6);
-      this.hardReloadTimer = window.setTimeout(() => window.location.reload(), 220);
+      this.hardReloadTimer = window.setTimeout(() => {
+        this.ui.hideDeathState();
+        window.location.reload();
+      }, HARD_RELOAD_DELAY_MS);
       return;
     }
 
@@ -578,7 +603,7 @@ export class Game {
     this.chainExecution.onRealmChanged(now);
     this.fogOfWar.revealImmediately(now, "MAIN", this.player.position);
     this.tornWarningTier = 0;
-    this.ui.showMessage("EASY MODE — RESPAWNED AT MAIN SPAWN WITH PROGRESS PRESERVED", 1_900, 6);
+    this.ui.hideDeathState();
   }
 
   private updateUi(now: number) {

@@ -39,6 +39,23 @@ export interface AbilityHudDisplay {
   durationText?: string | null;
 }
 
+export type RunSummary = {
+  difficulty: DifficultyId;
+  elapsedMs: number;
+  enemiesDefeated: number;
+  treesCleansed: number;
+  realmShifts: number;
+  deaths: number;
+  damageTaken: number;
+  longestKillStreak: number;
+  finalRealm: RealmName;
+};
+
+export type DeathState = {
+  mode: DifficultyId;
+  cause: "COMBAT" | "PIT";
+};
+
 export class UIManager {
   private readonly realmLabel: HTMLElement;
   private readonly prompt: HTMLElement;
@@ -71,7 +88,10 @@ export class UIManager {
   private readonly objectiveContent: HTMLElement;
   private readonly objectiveToggle: HTMLButtonElement;
   private readonly stabilized: HTMLElement;
+  private readonly exitLockedNotice: HTMLElement;
+  private readonly deathState: HTMLElement;
   private readonly completion: HTMLElement;
+  private readonly restartRunButton: HTMLButtonElement;
   private readonly abilityTooltip: HTMLElement;
   private readonly tutorialUi: TutorialUiElements;
   readonly minimapCanvas: HTMLCanvasElement;
@@ -79,6 +99,7 @@ export class UIManager {
   private messagePriority = 0;
   private messagePriorityEndsAt = 0;
   private stabilizedTimer = 0;
+  private exitLockedTimer = 0;
   private shiftTimer = 0;
   private blinkFxTimer = 0;
   private damageFxTimer = 0;
@@ -92,6 +113,7 @@ export class UIManager {
   private readonly abilityRenderSignatures = new Map<string, string>();
   private readonly abilityTooltipCleanups: Array<() => void> = [];
   private difficultyCleanup: (() => void) | null = null;
+  private restartRunAction: (() => void) | null = null;
   private objectiveCollapsed = false;
   private tutorialActive = false;
 
@@ -117,7 +139,28 @@ export class UIManager {
       <div class="debug hidden"></div>
       <canvas class="minimap hidden" data-tutorial-target="minimap" width="200" height="260" role="img" aria-label="Level minimap, Main Realm, north up"></canvas>
       <div class="stabilized hidden"><h1>EXIT PORTAL UNLOCKED</h1><p>FIND THE EXIT</p></div>
-      <div class="completion hidden"><h1>LEVEL COMPLETE</h1><p>THE EXIT HAS BEEN REACHED</p></div>
+      <div class="exit-locked-notice hidden" role="status" aria-live="assertive"><strong>EXIT PLATE LOCKED</strong><span>CLEANSE ALL FIVE ANCIENT TREES</span></div>
+      <div class="death-state hidden" role="status" aria-live="assertive"><div class="death-state-panel"><strong class="death-state-primary"></strong><span class="death-state-secondary"></span><b class="death-state-status"></b><small class="death-state-support"></small></div></div>
+      <div class="completion hidden" role="dialog" aria-modal="true" aria-labelledby="pdcr-title">
+        <section class="pdcr-panel">
+          <p class="pdcr-kicker">MISSION COMPLETE</p>
+          <h1 id="pdcr-title">POST-DIMENSIONAL COMBAT REPORT</h1>
+          <p class="pdcr-code">PDCR</p>
+          <div class="pdcr-stats">
+            ${pdcrRow("DIFFICULTY", "difficulty")}
+            ${pdcrRow("TOTAL RUN TIME", "elapsed")}
+            ${pdcrRow("ENEMIES DEFEATED", "kills")}
+            ${pdcrRow("ANCIENT TREES CLEANSED", "trees")}
+            ${pdcrRow("REALM SHIFTS", "shifts")}
+            ${pdcrRow("PLAYER DEATHS / RESPAWNS", "deaths")}
+            ${pdcrRow("DAMAGE TAKEN", "damage")}
+            ${pdcrRow("LONGEST KILL STREAK", "streak")}
+            ${pdcrRow("FINAL REALM", "realm")}
+            ${pdcrRow("MISSION RESULT", "result")}
+          </div>
+          <button class="restart-run" type="button">RESTART RUN</button>
+        </section>
+      </div>
       <div class="ability-bar" aria-label="Abilities">
         ${abilityMarkup("1", "Paracausal Sight", "◉", "Reveal active cores on a nearby cleared Torn Realm tree.", false, true)}
         ${abilityMarkup("2", "Destructive Force", "✧", "Empower crystal cleansing for a short duration.", false, true)}
@@ -143,11 +186,12 @@ export class UIManager {
           </div>
         </section>
       </div>`;
-    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.channelBar = this.require(".channel-bar"); this.channelFill = this.require(".channel-fill"); this.channelTime = this.require(".channel-label strong"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingFill = this.require(".loading-fill"); this.loadingTip = this.require(".loading-tip"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.completion = this.require(".completion"); this.abilityTooltip = this.require(".ability-tooltip");
+    this.realmLabel = this.require(".realm-name"); this.prompt = this.require(".prompt"); this.debug = this.require(".debug"); this.message = this.require(".message"); this.health = this.require(".health strong"); this.healthFill = this.require(".health-fill"); this.healthVignette = this.require(".health-vignette"); this.killStreak = this.require(".kill-streak"); this.killStreakCount = this.require(".kill-streak-count"); this.killStreakTimer = this.require(".kill-streak-timer"); this.killStreakFill = this.require(".kill-streak-fill"); this.killCallout = this.require(".kill-callout"); this.killCalloutText = this.require(".kill-callout-text"); this.killCalloutCount = this.require(".kill-callout-count"); this.shift = this.require(".shift"); this.blinkFx = this.require(".blink-screen-fx"); this.channelBar = this.require(".channel-bar"); this.channelFill = this.require(".channel-fill"); this.channelTime = this.require(".channel-label strong"); this.collapse = this.require(".realm-collapse"); this.tornTimer = this.require(".torn-timer"); this.tornTimerValue = this.require(".torn-timer strong"); this.difficultySelection = this.require(".difficulty-selection"); this.loading = this.require(".loading"); this.loadingFill = this.require(".loading-fill"); this.loadingTip = this.require(".loading-tip"); this.objective = this.require(".objective"); this.stabilized = this.require(".stabilized"); this.exitLockedNotice = this.require(".exit-locked-notice"); this.deathState = this.require(".death-state"); this.completion = this.require(".completion"); this.restartRunButton = this.require(".restart-run") as HTMLButtonElement; this.abilityTooltip = this.require(".ability-tooltip");
     this.gameCanvas = document.getElementById("game-canvas");
     this.objectiveContent = this.require(".objective-content");
     this.objectiveToggle = this.require(".objective-toggle") as HTMLButtonElement;
     this.objectiveToggle.addEventListener("click", this.onObjectiveToggle);
+    this.restartRunButton.addEventListener("click", this.onRestartRun);
     this.minimapCanvas = this.require(".minimap") as HTMLCanvasElement;
     this.tutorialUi = {
       layer: this.require(".tutorial-layer"),
@@ -494,26 +538,85 @@ export class UIManager {
       this.stabilizedTimer = 0;
     }, 2_000);
   }
-  showLevelComplete() {
+  showInactiveExitNotice() {
+    window.clearTimeout(this.exitLockedTimer);
+    this.exitLockedNotice.classList.remove("hidden");
+    void this.exitLockedNotice.offsetWidth;
+    this.exitLockedNotice.classList.add("visible");
+    this.exitLockedTimer = window.setTimeout(() => {
+      this.exitLockedNotice.classList.remove("visible");
+      this.exitLockedTimer = window.setTimeout(() => {
+        this.exitLockedNotice.classList.add("hidden");
+        this.exitLockedTimer = 0;
+      }, 220);
+    }, 1_650);
+  }
+  hideInactiveExitNotice() {
+    window.clearTimeout(this.exitLockedTimer);
+    this.exitLockedTimer = 0;
+    this.exitLockedNotice.classList.remove("visible");
+    this.exitLockedNotice.classList.add("hidden");
+  }
+  showDeathState(state: DeathState) {
+    const hard = state.mode === "HARD";
+    this.deathState.classList.toggle("hard", hard);
+    this.deathState.classList.toggle("easy", !hard);
+    this.deathState.querySelector<HTMLElement>(".death-state-primary")!.textContent = hard
+      ? "MISSION FAILED"
+      : state.cause === "PIT" ? "LOST TO THE ABYSS" : "YOU HAVE FALLEN";
+    this.deathState.querySelector<HTMLElement>(".death-state-secondary")!.textContent = hard
+      ? "RUN COMPROMISED"
+      : "RETURNING TO THE MAIN SPAWN";
+    this.deathState.querySelector<HTMLElement>(".death-state-status")!.textContent = hard
+      ? "RESTARTING FROM THE BEGINNING"
+      : "PROGRESS PRESERVED";
+    this.deathState.querySelector<HTMLElement>(".death-state-support")!.textContent = hard
+      ? state.cause === "PIT" ? "CAUSE: FELL INTO THE ABYSS — NO PROGRESS WILL BE RETAINED" : "NO PROGRESS WILL BE RETAINED"
+      : "CLEANSED TREES, DISCOVERED TERRITORY AND OBJECTIVE PROGRESS REMAIN";
+    this.deathState.classList.remove("hidden");
+  }
+  hideDeathState() {
+    this.deathState.classList.add("hidden");
+    this.deathState.classList.remove("easy", "hard");
+  }
+  showPostDimensionalCombatReport(summary: RunSummary, onRestart: () => void) {
     this.clearOwnedTimers();
     this.hideTransientEffects();
+    this.hideDeathState();
+    this.hideInactiveExitNotice();
     this.setPrompt(false);
     this.setTornTimer(null);
+    this.setPdcrValue("difficulty", summary.difficulty);
+    this.setPdcrValue("elapsed", formatElapsed(summary.elapsedMs));
+    this.setPdcrValue("kills", String(summary.enemiesDefeated));
+    this.setPdcrValue("trees", `${summary.treesCleansed} / 5`);
+    this.setPdcrValue("shifts", String(summary.realmShifts));
+    this.setPdcrValue("deaths", String(summary.deaths));
+    this.setPdcrValue("damage", String(Math.round(summary.damageTaken)));
+    this.setPdcrValue("streak", String(summary.longestKillStreak));
+    this.setPdcrValue("realm", summary.finalRealm);
+    this.setPdcrValue("result", "FOREST STABILIZED");
+    this.restartRunAction = onRestart;
     this.completion.classList.remove("hidden");
   }
   dispose() {
     this.objectiveToggle.removeEventListener("click", this.onObjectiveToggle);
+    this.restartRunButton.removeEventListener("click", this.onRestartRun);
+    this.restartRunAction = null;
     this.difficultyCleanup?.();
     for (const cleanup of this.abilityTooltipCleanups.splice(0)) cleanup();
     this.clearOwnedTimers();
     this.hideTransientEffects();
     this.setPrompt(false);
     this.setTornTimer(null);
+    this.hideDeathState();
+    this.hideInactiveExitNotice();
   }
   private clearOwnedTimers() {
     this.stopLoadingTips();
     window.clearTimeout(this.messageTimer);
     window.clearTimeout(this.stabilizedTimer);
+    window.clearTimeout(this.exitLockedTimer);
     window.clearTimeout(this.shiftTimer);
     window.clearTimeout(this.blinkFxTimer);
     window.clearTimeout(this.damageFxTimer);
@@ -526,6 +629,7 @@ export class UIManager {
     this.messagePriority = 0;
     this.messagePriorityEndsAt = 0;
     this.stabilizedTimer = 0;
+    this.exitLockedTimer = 0;
     this.shiftTimer = 0;
     this.blinkFxTimer = 0;
     this.damageFxTimer = 0;
@@ -551,6 +655,8 @@ export class UIManager {
     this.message.classList.remove("visible");
     this.message.classList.remove("recharging");
     this.stabilized.classList.add("hidden");
+    this.exitLockedNotice.classList.remove("visible");
+    this.exitLockedNotice.classList.add("hidden");
     this.shift.classList.remove("active");
     this.blinkFx.classList.remove("active");
     this.healthVignette.classList.remove("damage-hit");
@@ -569,6 +675,12 @@ export class UIManager {
   private hideAbilityTooltip() {
     this.abilityTooltip.classList.remove("visible");
   }
+  private setPdcrValue(key: string, value: string) {
+    const element = this.completion.querySelector<HTMLElement>(`[data-pdcr="${key}"]`);
+    if (!element) throw new Error(`Missing PDCR field ${key}`);
+    element.textContent = value;
+  }
+  private readonly onRestartRun = () => this.restartRunAction?.();
   private readonly onObjectiveToggle = () => {
     this.objectiveCollapsed = !this.objectiveCollapsed;
     this.objective.classList.toggle("collapsed", this.objectiveCollapsed);
@@ -590,6 +702,17 @@ function abilityMarkup(key: string, label: string, icon: string, tooltip: string
     <span class="cooldown-shade"><strong class="cooldown-value"></strong></span>
     ${circular ? '<span class="ability-lock hidden" aria-hidden="true">🔒 LOCKED IN CURRENT REALM</span>' : ""}
   </div>`;
+}
+
+function pdcrRow(label: string, key: string) {
+  return `<div class="pdcr-row"><span>${label}</span><strong data-pdcr="${key}">—</strong></div>`;
+}
+
+function formatElapsed(elapsedMs: number) {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 function difficultyMarkup(id: DifficultyId) {

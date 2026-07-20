@@ -9,6 +9,10 @@ All notable changes to Consortium are documented in this file.
 - Progressive contextual tutorial flow.
 - Skip All Tutorials control with persistent completion state and Escape support.
 - Automatic loading-screen gameplay and lore tips.
+- Enemy slow-duration indicators.
+- Inactive Exit Plate locked notice.
+- Post-Dimensional Combat Report at successful run completion.
+- Dedicated Easy recovery and Hard mission-failure screens.
 
 ### Changed
 
@@ -22,6 +26,10 @@ All notable changes to Consortium are documented in this file.
 - Locked Exit Plate force-field and player knockback.
 - Locked Exit Plate traversal and ability-landing restrictions.
 - Fog-of-war visibility requirement for Blink.
+
+### Fixed
+
+- Authored pit rims stopping player movement before the existing lethal fall pipeline could begin.
 
 ## [0.1.2] - 2026-07-20
 

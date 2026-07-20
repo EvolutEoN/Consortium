@@ -90,6 +90,8 @@ const RANGED_BODY_COLOUR = Color3.FromHexString("#6550B8");
 const RANGED_ACCENT_COLOUR = Color3.FromHexString("#D9853F");
 const RANGED_WEAPON_COLOUR = Color3.FromHexString("#4A2A64");
 const DEATH_TINT = Color3.FromHexString("#1A1420");
+const SLOW_COLOUR = Color3.FromHexString("#48D9FF");
+const SLOW_BACK_COLOUR = Color3.FromHexString("#102C3A");
 const ATTACK_SIGHT_RETRY_MS = 200;
 
 export class EnemyController {
@@ -110,6 +112,9 @@ export class EnemyController {
   private readonly filledPipMaterial: StandardMaterial;
   private readonly emptyPipMaterial: StandardMaterial;
   private readonly healthBarRoot: TransformNode;
+  private readonly slowIndicatorRoot: TransformNode;
+  private readonly slowIcon: Mesh;
+  private readonly slowMeterFill: Mesh;
   private readonly executionRing: Mesh;
   private readonly executionRingMaterial: StandardMaterial;
   private readonly materials: OwnedMaterial[] = [];
@@ -131,6 +136,8 @@ export class EnemyController {
   private disposed = false;
   private movingThisFrame = false;
   private slowMultiplier = 1;
+  private slowStartedAt = 0;
+  private slowDurationMs = 0;
   private slowEndsAt = 0;
   private reservationToken: string | null = null;
   // Visuals are created enabled, so this cache must start enabled as well.
@@ -246,6 +253,50 @@ export class EnemyController {
       this.configureVisualMesh(pip, "health-pip");
       this.healthPips.push(pip);
     }
+    this.slowIndicatorRoot = new TransformNode(`enemy-${this.id}-slow-indicator`, scene);
+    this.slowIndicatorRoot.parent = this.healthBarRoot;
+    this.slowIndicatorRoot.position.y = -.29;
+    this.slowIndicatorRoot.setEnabled(false);
+    this.slowIcon = MeshBuilder.CreateTorus(`enemy-${this.id}-slow-icon`, {
+      diameter: .19,
+      thickness: .035,
+      tessellation: 18,
+    }, scene);
+    this.slowIcon.parent = this.slowIndicatorRoot;
+    this.slowIcon.position.x = -.49;
+    this.slowIcon.rotation.x = Math.PI / 2;
+    this.slowIcon.material = this.createMaterial(
+      `enemy-${this.id}-slow-icon-material`,
+      SLOW_COLOUR.scale(.45),
+      SLOW_COLOUR.scale(.9),
+    ).material;
+    this.configureVisualMesh(this.slowIcon, "slow-icon");
+    const slowMeterBack = MeshBuilder.CreatePlane(`enemy-${this.id}-slow-meter-back`, {
+      width: .78,
+      height: .105,
+      sideOrientation: Mesh.DOUBLESIDE,
+    }, scene);
+    slowMeterBack.parent = this.slowIndicatorRoot;
+    slowMeterBack.position.set(.02, 0, .006);
+    slowMeterBack.material = this.createMaterial(
+      `enemy-${this.id}-slow-meter-back-material`,
+      SLOW_BACK_COLOUR,
+      SLOW_BACK_COLOUR.scale(.18),
+    ).material;
+    this.configureVisualMesh(slowMeterBack, "slow-meter-back");
+    this.slowMeterFill = MeshBuilder.CreatePlane(`enemy-${this.id}-slow-meter-fill`, {
+      width: .72,
+      height: .055,
+      sideOrientation: Mesh.DOUBLESIDE,
+    }, scene);
+    this.slowMeterFill.parent = this.slowIndicatorRoot;
+    this.slowMeterFill.position.set(0, 0, -.006);
+    this.slowMeterFill.material = this.createMaterial(
+      `enemy-${this.id}-slow-meter-fill-material`,
+      SLOW_COLOUR,
+      SLOW_COLOUR.scale(.8),
+    ).material;
+    this.configureVisualMesh(this.slowMeterFill, "slow-meter-fill");
     this.executionRing = MeshBuilder.CreateTorus(`enemy-${this.id}-execution-ring`, {
       diameter: 1.42,
       thickness: .055,
@@ -299,6 +350,7 @@ export class EnemyController {
     this.fogVisible = visible;
     this.visual.setEnabled(visible && (this.alive || this.dying));
     this.healthBarRoot.setEnabled(visible && this.alive && !this.dying);
+    this.updateSlowIndicatorVisibility();
     this.executionRing.setEnabled(visible && this.executionTargetable && this.alive && !this.dying);
   }
 
@@ -325,6 +377,7 @@ export class EnemyController {
     player: PlayerDamageTarget,
   ): EnemyUpdateResult {
     if (this.slowEndsAt > 0 && now >= this.slowEndsAt) this.clearMovementSlow();
+    else this.updateSlowIndicator(now);
     this.movingThisFrame = false;
     let projectile: EnemyProjectileLaunch | null = null;
     if (this.alive && !this.disposed && !player.isDead && !this.reservationToken) {
@@ -380,6 +433,9 @@ export class EnemyController {
     if (!this.alive || this.disposed || durationMs <= 0) return;
     this.slowMultiplier = Math.min(this.slowMultiplier, Math.max(.05, Math.min(1, multiplier)));
     this.slowEndsAt = Math.max(this.slowEndsAt, now + durationMs);
+    this.slowStartedAt = now;
+    this.slowDurationMs = Math.max(1, this.slowEndsAt - now);
+    this.updateSlowIndicator(now);
   }
 
   applyKnockback(direction: Vector3, distance: number, now: number): EnemyHitResult | null {
@@ -672,7 +728,33 @@ export class EnemyController {
 
   private clearMovementSlow() {
     this.slowMultiplier = 1;
+    this.slowStartedAt = 0;
+    this.slowDurationMs = 0;
     this.slowEndsAt = 0;
+    this.slowMeterFill.scaling.x = 1;
+    this.slowMeterFill.position.x = 0;
+    this.slowIcon.scaling.setAll(1);
+    this.slowIndicatorRoot.setEnabled(false);
+  }
+
+  private updateSlowIndicator(now: number) {
+    if (this.slowEndsAt <= 0 || this.slowDurationMs <= 0) {
+      this.slowIndicatorRoot.setEnabled(false);
+      return;
+    }
+    const remaining = Math.max(0, this.slowEndsAt - now);
+    const ratio = Math.max(0, Math.min(1, remaining / this.slowDurationMs));
+    this.slowMeterFill.scaling.x = Math.max(.001, ratio);
+    this.slowMeterFill.position.x = -.36 + .36 * ratio;
+    const pulse = ratio <= .2 ? 1 + Math.sin((now - this.slowStartedAt) * .018) * .08 : 1;
+    this.slowIcon.scaling.setAll(pulse);
+    this.updateSlowIndicatorVisibility();
+  }
+
+  private updateSlowIndicatorVisibility() {
+    this.slowIndicatorRoot.setEnabled(
+      this.slowEndsAt > 0 && this.fogVisible && this.alive && !this.dying && !this.disposed,
+    );
   }
 
   private restoreMaterialState() {

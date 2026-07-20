@@ -134,6 +134,7 @@ export class PlayerCombatController {
   private totalArcSlashes = 0;
   private totalHits = 0;
   private playerDeaths = 0;
+  private totalDamageReceived = 0;
   private damageTutorialPending = false;
   private invulnerable = false;
   private killRegenEndsAt = 0;
@@ -162,6 +163,7 @@ export class PlayerCombatController {
   get isDead() { return this.dead; }
   get combatState() { return this.dead ? "DEAD" : this.attackState; }
   get deathCount() { return this.playerDeaths; }
+  get damageReceived() { return this.totalDamageReceived; }
   get basicRecoveryRemainingMs() { return Math.max(0, this.basicRecoveryEndsAt - performance.now()); }
   get arcSlashCooldownRemainingMs() { return Math.max(0, this.arcSlashCooldownEndsAt - performance.now()); }
   get isInvulnerable() { return this.invulnerable; }
@@ -270,7 +272,9 @@ export class PlayerCombatController {
   applyDamage(amount: number, source: EnemyDamageSource, now = performance.now()) {
     if (!this.ready || this.dead || this.levelComplete || this.invulnerable || amount <= 0) return false;
     const appliedAmount = amount * (this.realms.realm === "TORN" ? 2 : 1);
+    const healthBeforeDamage = this.currentHealth;
     this.currentHealth = Math.max(0, this.currentHealth - appliedAmount);
+    this.totalDamageReceived += healthBeforeDamage - this.currentHealth;
     this.ui.setHealth(this.currentHealth);
     this.ui.playDamageEffect();
     this.player.playHitVisual(now);

@@ -92,6 +92,7 @@ export class RealmManager {
   get isTransitioning() { return this.transitioning; }
   get isCollapsing() { return this.collapseActive; }
   get isExitActive() { return this.exitActivated; }
+  get totalSuccessfulShifts() { return this.successfulShiftCount; }
   get statistics(): Level1Statistics { return this.level.statistics; }
   get treeSites() { return this.level.treeSites; }
   get mainSpawnPosition() { return this.level.spawnPosition.clone(); }
